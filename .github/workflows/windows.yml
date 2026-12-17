@@ -1,0 +1,18 @@
+name: Windows build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install
+      - run: bun run tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup
+          path: src-tauri/target/release/bundle/nsis/*.exe

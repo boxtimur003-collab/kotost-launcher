@@ -1,0 +1,147 @@
+/* ============================================================
+   Лобби в режиме пати (12.10.2026): панель справа на месте
+   рекламного баннера — поиск, состав, голос, предложение
+   «куда идём», чат. Рамки — общий слой «Слои рамки» в
+   12-pixel.css (селекторы добавлены туда).
+   ============================================================ */
+.pty {
+  position: absolute; z-index: 5; right: 20px; top: 84px; bottom: 196px; width: 340px;
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 14px; color: var(--m-fg);
+  background-color: rgba(8, 22, 13, 0.9);
+  --px-n: 10px; clip-path: var(--px-10);
+  --px-ol: rgba(0, 0, 0, 0.5); --px-ol-w: 3px;
+  --px-ft: rgba(255, 255, 255, 0.12); --px-ft-w: 3px; --px-fb: rgba(0, 0, 0, 0.35); --px-fb-w: 5px;
+  animation: pty-in 220ms var(--m-ease-smooth) both;
+}
+@keyframes pty-in { 0% { opacity: 0; translate: 24px 0; } 100% { opacity: 1; translate: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .pty { animation: none; } }
+
+/* ---------- Поиск ---------- */
+.pty.pty-search {
+  top: 50%; bottom: auto; translate: 0 -58%; align-items: center; gap: 8px; padding: 22px 16px 18px; text-align: center;
+  animation: none;
+}
+.pty-dots { gap: 7px; margin-bottom: 4px; }
+.pty-dots i { width: 10px; height: 10px; background: var(--m-accent); }
+.pty-search-title { font: 900 24px/1 var(--m-font); }
+.pty-search-time { font: 800 18px/1 var(--m-font); color: var(--m-fg-muted); font-variant-numeric: tabular-nums; margin-bottom: 8px; }
+
+/* ---------- Шапка и состав ---------- */
+.pty-head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.pty-head > b { font: 900 20px/1 var(--m-font); }
+.pty-count { font: 800 15px/1 var(--m-font); color: var(--m-fg-muted); }
+
+.pty-door { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px 1px; font: 800 12px/1 var(--m-font); color: var(--m-fg-muted); cursor: pointer; background-color: var(--m-surface-2); clip-path: var(--px-4); }
+.pty-door svg { width: 13px; height: 13px; }
+.pty-door.on { color: #06200e; background-color: var(--m-accent); }
+.pty-seeking { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 7px; font: 800 12px/1 var(--m-font); color: var(--m-accent); }
+.pty-seeking .party-dots i { background: var(--m-accent); }
+/* Состав сжимается и листается, а не выталкивает поле чата за край панели. */
+.pty-mates { display: flex; flex-direction: column; gap: 4px; flex: 0 1 auto; min-height: 80px; overflow-y: auto; scrollbar-width: none; }
+.pty-mates::-webkit-scrollbar { display: none; }
+.pty-mate { flex: none; }
+.pty-mate {
+  display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 5px;
+  background-color: rgba(255, 255, 255, 0.05);
+  clip-path: var(--px-5);
+}
+.pty-mate.speaking { background-color: rgba(89, 217, 107, 0.2); }
+.pty-mate-head { width: 28px; height: 28px; flex: none; display: block; }
+.pty-mate > b { font: 800 15px/1 var(--m-font); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pty-mate svg { width: 15px; height: 15px; flex: none; }
+.pty-crown { color: var(--m-warning); }
+.pty-ready { color: var(--m-accent); }
+.pty-mate-end { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; }
+.pty-mic { color: var(--m-accent); }
+.pty-mic.off { color: var(--m-fg-subtle); }
+.pty-ico {
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0; color: var(--m-fg-muted); cursor: pointer;
+  background-color: transparent; clip-path: var(--px-4);
+  transition: background-color var(--m-t-fast), color var(--m-t-fast);
+}
+.pty-ico svg { width: 14px; height: 14px; }
+@media (hover: hover) and (pointer: fine) { .pty-ico:hover { color: #fff; background-color: rgba(255, 255, 255, 0.12); } }
+/* Кик и жалоба не шумят, пока на строку не навели. */
+.pty-mate .pty-ico { opacity: 0.45; }
+.pty-mate:hover .pty-ico, .pty-mate .pty-ico:focus-visible { opacity: 1; }
+
+/* Громкость человека: ползунок прямо в его строке, без всплывашки (её резал бы срез панели). */
+.pty-mate.tune > b { flex: 0 1 auto; max-width: 92px; }
+.pty-vol { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; margin-inline-start: 4px; }
+.pty-vol i { flex: none; width: 38px; font: 800 12px/1 var(--m-font); font-style: normal; text-align: end; color: var(--m-fg-muted); font-variant-numeric: tabular-nums; }
+.pty-mate .pty-vol-btn.on { opacity: 1; color: var(--m-accent); }
+.pty-mate .pty-vol-btn.off { opacity: 1; color: var(--m-danger); }
+
+/* ---------- Голос: на своей строке ---------- */
+.pty-mini {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px 1px;
+  font: 800 12px/1 var(--m-font); color: var(--m-fg); cursor: pointer;
+  background-color: var(--m-surface-2); clip-path: var(--px-4);
+  transition: background-color var(--m-t-fast);
+}
+.pty-mini svg { width: 14px; height: 14px; }
+.pty-mini.on { background-color: var(--m-accent); color: #06200e; }
+.pty-mini:disabled { opacity: 0.5; cursor: default; }
+@media (hover: hover) and (pointer: fine) { .pty-mini:not(.on):not(:disabled):hover { background-color: rgba(255, 255, 255, 0.18); } }
+.pty-mate .pty-deaf { opacity: 1; color: var(--m-fg); }
+.pty-mate .pty-deaf.off { color: var(--m-danger); }
+
+.pty-going {
+  display: flex; align-items: baseline; gap: 8px; padding: 8px 10px 9px;
+  background-color: rgba(89, 217, 107, 0.16); clip-path: var(--px-5);
+}
+.pty-going span { font: 800 12px/1 var(--m-font); letter-spacing: 0.04em; text-transform: uppercase; color: var(--m-accent); }
+.pty-going b { font: 900 17px/1.1 var(--m-font); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pty-line { font: 600 14px/1.3 var(--m-font); color: var(--m-fg); overflow-wrap: anywhere; }
+.pty-line b { margin-right: 6px; font-weight: 900; color: #7fd4ff; }
+.pty-line.mine b { color: var(--m-accent); }
+.pty-line.sys { font: 700 12px/1.2 var(--m-font); color: var(--m-fg-subtle); }
+/* ---------- Куда идём ---------- */
+.pty-chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 32px; max-width: 100%; padding: 0 11px 2px;
+  font: 800 13px/1 var(--m-font); color: var(--m-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  background-color: var(--m-surface-2);
+  --px-n: 5px; clip-path: var(--px-5);
+  --px-ol: transparent; --px-ol-w: 0px;
+  --px-ft: var(--px-plate-t); --px-ft-w: 2px; --px-fb: var(--px-plate-b); --px-fb-w: 3px;
+  transition: background-color var(--m-t-fast), transform 90ms var(--m-ease-smooth);
+}
+.pty-chip svg { width: 13px; height: 13px; flex: none; }
+.pty-chip.hot { background-color: var(--m-accent); color: #06200e; --px-ft: var(--px-btn-t); --px-fb: var(--px-btn-b); }
+.pty-chip:disabled { opacity: 0.5; cursor: default; }
+.pty-chip:not(:disabled):active { transform: translateY(1px); }
+@media (hover: hover) and (pointer: fine) {
+  .pty-chip:not(.hot):not(:disabled):hover { background-color: var(--m-surface-3, #2c3a31); color: #fff; }
+  .pty-chip.hot:not(:disabled):hover { filter: brightness(1.08); }
+}
+
+/* ---------- Серверы: куда заходит группа ---------- */
+.pty-servers { display: flex; flex-direction: column; gap: 4px; flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.pty-servers::-webkit-scrollbar { display: none; }
+.pty-servers-cap { font: 800 12px/1 var(--m-font); letter-spacing: 0.04em; text-transform: uppercase; color: var(--m-fg-muted); padding: 4px 0 2px; }
+:root .pty-srv { flex: none; display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 10px; justify-content: flex-start; text-align: start; }
+.pty-srv-ico { width: 28px; height: 28px; flex: none; display: grid; place-items: center; background-color: rgba(0, 0, 0, 0.3); clip-path: var(--px-4); }
+.pty-srv-ico img { width: 28px; height: 28px; image-rendering: pixelated; }
+.pty-srv-ico svg { width: 16px; height: 16px; }
+.pty-srv-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pty-srv-text b { font: 800 14px/1 var(--m-font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pty-srv-text i { font: 700 11.5px/1 var(--m-font); font-style: normal; color: var(--m-fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pty-srv-online { flex: none; display: inline-flex; align-items: center; gap: 4px; font: 800 13px/1 var(--m-font); color: var(--m-accent); font-variant-numeric: tabular-nums; }
+.pty-srv-online svg { width: 13px; height: 13px; }
+.pty-srv-check { width: 16px; height: 16px; flex: none; color: var(--m-accent); }
+:root .pty-srv.on { background-color: rgba(89, 217, 107, 0.2); }
+:root .pty-srv:disabled { opacity: 1; cursor: default; }
+:root .pty-go { flex: none; height: 52px; font-size: 18px; gap: 8px; }
+.pty-go svg { width: 18px; height: 18px; }
+.pty-slots { display: inline-flex; gap: 2px; }
+.pty-slots .pty-ico:disabled { opacity: 0.35; cursor: default; }
+
+/* Узкое и низкое окно: панель не должна лечь на док и на фигурки. */
+@media (max-width: 1180px) { .pty { width: 300px; } }
+/* Низкое окно (по умолчанию лаунчер 1200×760): строки серверов ниже, состав и серверы листаются. */
+@media (max-height: 860px) {
+  .pty { gap: 8px; }
+  :root .pty-srv { height: 40px; }
+  :root .pty-go { height: 46px; }
+}
+@media (min-width: 1800px) { .pty { zoom: 1.25; } }

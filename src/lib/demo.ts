@@ -1,0 +1,2103 @@
+/**
+ * ДЕМО-ВХОД — ТОЛЬКО ДЛЯ ПРОСМОТРА В БРАУЗЕРЕ (dev).
+ *
+ * Включается адресом `http://127.0.0.1:5173/?preview=user` и живёт целиком
+ * внутри `import.meta.env.DEV`: в релизной сборке ветка вырезается, а сам флаг
+ * без параметра `preview=user` остаётся false даже в dev.
+ *
+ * Зачем: без приложения (Tauri) сессии Kotost нет, половина экранов упирается
+ * в «Войти», и посмотреть залогиненный вид в браузере нельзя. Здесь лежат
+ * ответы только на те адреса, которые сервер отдаёт лишь вошедшему. Всё
+ * публичное (рейтинг серверов, каталог сборок, тарифы хостинга, правила и
+ * пакеты рубинов, каталог косметики, каталог плащей, витрина скинов) идёт на
+ * прод живым запросом — придумывать цены нельзя.
+ *
+ * Выдуманы здесь только «мои» состояния: баланс, что куплено, стрик, друзья,
+ * переписка, один сервер хостинга. Цены берутся из живых публичных ответов.
+ */
+
+import { demoClaim, demoStatus, liveItems } from '../components/daily/demoTrack'
+import { ladderClaim, ladderRestore, ladderScenario, ladderStatus, liveCalendarItems, type LiveItems } from '../components/daily/demoLadder'
+import { demoOpen, isTier } from '../components/daily/chestDrops'
+import type { DailyClaim } from './rubies'
+import { demoEconomy, demoTier, type DemoCatalogItem } from '../components/shop/demoShop'
+import { demoSets } from '../components/shop/demoSets'
+import { demoEffectBuy, demoEffectEquip, demoEffectShelves } from '../components/shop/demoEffects'
+import { INSUFFICIENT_FUNDS_PREFIX, digitalUsdCents, kopecksForUsdCents, type MoneyView, type PriceList, type Quote } from './money'
+import type { CloudBackupsStatus, WorldAutoBackup } from '../ipc/worldBackups'
+import type { Tuning } from '../ipc/commands'
+import type { CrashInfo } from '../ipc/events'
+
+const demoParam = (): boolean => {
+  try {
+    if (typeof window === 'undefined' || typeof location === 'undefined') return false
+    if ('__TAURI_INTERNALS__' in window) return false
+    return new URLSearchParams(location.search).get('preview') === 'user'
+  } catch {
+    return false
+  }
+}
+
+/** Демо-вход включён. В релизе всегда false: `import.meta.env.DEV` там константа. */
+export const DEMO_USER: boolean = !!import.meta.env.DEV && demoParam()
+
+/** Адрес прода для живых публичных данных. Читаем напрямую, чтобы не замкнуть импорт с api.ts. */
+/**
+ * Витрина экономики в dev-приложении (VITE_ECONOMY_SHOWCASE=1 в .env.local):
+ * пока бэкенд магазина, осколков и PLUS не выкачен, эти ручки отвечают демо на
+ * живых вещах каталога — владелец смотрит новый магазин в своём приложении, не
+ * трогая аккаунт. Только dev: в релизе ветка вырезается сборкой.
+ */
+export const ECONOMY_SHOWCASE: boolean = !!import.meta.env.DEV && import.meta.env.VITE_ECONOMY_SHOWCASE === '1'
+/**
+ * Витрина пати в dev-приложении (VITE_PARTY_SHOWCASE=1 в .env.local): второго игрока под
+ * рукой нет, поэтому ручки /party отвечают сценарием — нажал «Найти пати», через три
+ * секунды «нашёлся» напарник, пишет в чат и зовёт в PvP. Только dev.
+ */
+export const PARTY_SHOWCASE: boolean = !!import.meta.env.DEV && import.meta.env.VITE_PARTY_SHOWCASE === '1'
+const PARTY_PATHS = /^\/party(\/.*)?$/
+const ECONOMY_PATHS = /^\/(rubies\/(balance|wishlist|topup|shop(\/.*)?|xray\/.*|shards(\/.*)?|weekly(\/.*)?|progress|welcome(\/claim)?)|launcher\/plus|launcher\/creator-code|creator-codes\/public\/[^/]+)$/
+
+function apiBase(): string {
+  try {
+    // В приложении без демо-входа прод напрямую режется CORS — идём через прокси Vite.
+    if (ECONOMY_SHOWCASE && !DEMO_USER) return localStorage.getItem('m-api') || '/papi/v2'
+    return localStorage.getItem('m-api') || 'https://api.millida.net/v2'
+  } catch {
+    return 'https://api.millida.net/v2'
+  }
+}
+
+/** ?preview=user&money=intl shows a foreign account: dollars on any interface language. */
+const demoForeign = (): boolean => {
+  try {
+    return new URLSearchParams(location.search).get('money') === 'intl'
+  } catch {
+    return false
+  }
+}
+
+const DEMO_RUB_PER_USD = 90
+
+const demoQuote = (rubKopecks: number): Quote => {
+  if (!demoForeign()) return { displayCurrency: 'RUB', priceMinor: rubKopecks, chargeKopecks: rubKopecks }
+  const cents = digitalUsdCents(rubKopecks)
+  return { displayCurrency: 'USD', priceMinor: cents, chargeKopecks: kopecksForUsdCents(cents, DEMO_RUB_PER_USD) }
+}
+
+function demoMoney(): MoneyView {
+  const usd = demoForeign()
+  // ?preview=user&bal=154000 — any ruble balance, to check how long sums sit in the header.
+  const bal = Number(new URLSearchParams(location.search).get('bal'))
+  const DEMO_BALANCE_KOPECKS = bal > 0 ? Math.round(bal * 100) : DEMO_BALANCE_KOPECKS_DEFAULT
+  return {
+    region: usd ? 'INTL' : 'RU',
+    displayCurrency: usd ? 'USD' : 'RUB',
+    balance: {
+      kopecks: DEMO_BALANCE_KOPECKS,
+      displayMinor: usd ? Math.floor(DEMO_BALANCE_KOPECKS / DEMO_RUB_PER_USD) : DEMO_BALANCE_KOPECKS,
+      displayCurrency: usd ? 'USD' : 'RUB',
+      rate: usd ? DEMO_RUB_PER_USD : 1,
+    },
+    rubPerUsd: DEMO_RUB_PER_USD,
+    topup: {
+      RUB: { minMinor: 10000, maxMinor: 10000000, methods: ['sbp'], methodMinMinor: {} },
+      USD: { minMinor: 100, maxMinor: 100000, methods: ['card_global', 'paypal'], methodMinMinor: { card_global: 500, paypal: 500 } },
+    },
+  }
+}
+
+async function demoPricing(): Promise<PriceList> {
+  const [rules, plans] = await Promise.all([
+    live<{ packs?: { items?: { code: string; kopecks: number }[] } }>('/rubies/rules'),
+    live<{ code: string; ramMb: number; priceKopecks: number }[]>('/hosting/plans?brand=millida'),
+  ])
+  const packs = rules?.packs?.items ?? []
+  return {
+    displayCurrency: demoForeign() ? 'USD' : 'RUB',
+    rubPerUsd: DEMO_RUB_PER_USD,
+    plus: [
+      { tier: 'PLUS', quote: demoQuote(29900) },
+      { tier: 'DIAMOND', quote: demoQuote(53900) },
+    ],
+    hosting: (Array.isArray(plans) ? plans : []).filter((p) => p.priceKopecks > 0).map((p) => ({ code: p.code, ramMb: p.ramMb, quote: demoQuote(p.priceKopecks) })),
+    rubies: [...packs, { code: 'starter', kopecks: 9900 }, { code: 'month', kopecks: 49900 }].map((p) => ({ code: p.code, quote: demoQuote(p.kopecks) })),
+  }
+}
+
+/** Живой публичный ответ прода мимо демо-подмены. */
+const liveCache = new Map<string, Promise<any>>()
+function live<T = any>(pathname: string): Promise<T> {
+  const hit = liveCache.get(pathname)
+  if (hit) return hit
+  // Неудачу не запоминаем: прод иногда отвечает 502, и закэшированный ноль
+  // оставил бы экран с нулевой ценой до перезагрузки вкладки.
+  const asked = fetch(apiBase() + pathname, { headers: { 'Content-Type': 'application/json' } })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error('http ' + r.status))))
+    .catch(() => {
+      liveCache.delete(pathname)
+      return null
+    })
+  liveCache.set(pathname, asked)
+  return asked
+}
+
+// ── Кто «вошёл» ─────────────────────────────────────────────────────────────
+
+export const DEMO_ID = 'demo-user'
+export const DEMO_NICK = 'SlavaMine'
+export const DEMO_UUID = '8f3c1a0e2b7d4e6a9c05d31f7a2b8e44'
+export const DEMO_UUID_DASHED = '8f3c1a0e-2b7d-4e6a-9c05-d31f7a2b8e44'
+/** Копейки: 1 489 ₽ на счету. */
+export const DEMO_BALANCE_KOPECKS_DEFAULT = 148_900
+export const DEMO_BALANCE_KOPECKS = DEMO_BALANCE_KOPECKS_DEFAULT
+
+/**
+ * Скин демо-игрока: чистый стандартный (MHF_Steve через ручку голов). Раньше
+ * брался первый из живой витрины — у того верхний слой рук и ног был в
+ * зелёно-лиловых пятнах, и они лезли на каждый снимок магазина.
+ */
+async function demoSkinUrl(): Promise<string | null> {
+  return apiBase() + '/heads/skin/MHF_Steve'
+}
+
+/// `&skin=hd` wears a self-uploaded 128×128 skin, so Play without PLUS hits the HD lock;
+/// `&skin=hd-order` wears the same skin as a paid order, which must launch as usual.
+function demoHdSkin(): { url: string; source: string } | null {
+  const mode = new URLSearchParams(location.search).get('skin')
+  if (mode !== 'hd' && mode !== 'hd-order') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 128
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    ctx.fillStyle = 'gray'
+    ctx.fillRect(0, 0, 128, 128)
+  }
+  return { url: canvas.toDataURL('image/png'), source: mode === 'hd-order' ? 'order' : 'upload' }
+}
+
+const DAY = 86_400_000
+/** `&newbie` (`&newbie=2` — скин уже сменён): путь новичка по контракту docs/NEWBIE-QUESTS.md. */
+const NEWBIE = import.meta.env.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search).get('newbie') : null
+const NB_REWARD = { skin: 20, friend: 30, server: 50, claim: 100 } as const
+const nbState: Record<string, { done: boolean; claimed: boolean }> = {
+  skin: { done: NEWBIE === '2', claimed: false },
+  friend: { done: true, claimed: false },
+  server: { done: false, claimed: false },
+  claim: { done: false, claimed: false },
+}
+const nbView = () => {
+  nbState.claim!.done = ['skin', 'friend', 'server'].every((k) => nbState[k]!.claimed)
+  return { eligible: true, steps: Object.entries(nbState).map(([id, v]) => ({ id, shards: NB_REWARD[id as keyof typeof NB_REWARD], ...v })) }
+}
+// Помощники без побочных эффектов: иначе сборщик оставлял их вызовы с верхнего
+// уровня модуля в стартовом коде релиза, где демо не нужно (бюджет 14.11.2026).
+const ago = /*@__NO_SIDE_EFFECTS__*/ (ms: number) => Date.now() - ms
+const iso = /*@__NO_SIDE_EFFECTS__*/ (ms: number) => new Date(ms).toISOString()
+/** Дата через `days` дней, строкой ISO. */
+const inDays = /*@__NO_SIDE_EFFECTS__*/ (days: number) => new Date(Date.now() + days * 86_400_000).toISOString()
+
+// ── Друзья, заявки, группы, переписка ───────────────────────────────────────
+
+const FRIENDS = [
+  { userId: 'u-kirpich', nickname: 'Kirpich', online: true, place: 'game', playing: true, serverIp: 'mc.hypixel.ru', serverName: 'Выживание Кирпича', room: { id: 'room-3', name: 'SkyFarm' }, build: 'Fabric 1.21', unread: 2, lastMessageAt: ago(7 * 60_000) },
+  { userId: 'u-nastya', nickname: 'Nastya_Lis', online: true, place: 'game', playing: true, room: { id: 'room-10', name: 'Cobblemon RU' }, serverIp: 'cobble.millida.host', serverName: 'Cobblemon RU', build: 'Fabric 1.21.1', text: 'В лаунчере', lastSeen: ago(2 * 60_000) },
+  { userId: 'u-grom', nickname: 'Grom228', online: true, place: 'game', playing: true, serverIp: 'play.millida.net', serverName: 'Наш выживач', room: { id: 'room-3', name: 'SkyFarm' }, build: 'Ванилла 1.21.4' },
+  { userId: 'u-mihail', nickname: 'Mikhail_K', online: false, lastSeen: ago(5 * 3_600_000) },
+  { userId: 'u-zaya', nickname: 'Zaya', online: false, lastSeen: ago(2 * DAY) },
+  { userId: 'u-denis', nickname: 'Denis_Pro', online: false, lastSeen: ago(9 * DAY) },
+]
+
+const REQ_IN = [
+  { id: 'rq-1', userId: 'u-artyom', nickname: 'Artyom_Volk' },
+  { id: 'rq-2', userId: 'u-sova', nickname: 'NochnayaSova' },
+]
+const REQ_OUT = [{ id: 'rq-3', userId: 'u-pixel', nickname: 'PixelMaster' }]
+
+const ROOMS = [
+  {
+    id: 'room-survival',
+    title: 'Выживач по средам',
+    ownerId: DEMO_ID,
+    createdAt: ago(40 * DAY),
+    lastMessageAt: ago(26 * 60_000),
+    unread: 1,
+    members: [
+      { userId: DEMO_ID, role: 'owner', nickname: DEMO_NICK },
+      { userId: 'u-kirpich', role: 'member', nickname: 'Kirpich' },
+      { userId: 'u-grom', role: 'member', nickname: 'Grom228' },
+      { userId: 'u-nastya', role: 'member', nickname: 'Nastya_Lis' },
+    ],
+    voice: [],
+  },
+  {
+    id: 'room-mods',
+    title: 'Сборка на модах',
+    ownerId: 'u-mihail',
+    createdAt: ago(12 * DAY),
+    lastMessageAt: ago(3 * 3_600_000),
+    members: [
+      { userId: DEMO_ID, role: 'member', nickname: DEMO_NICK },
+      { userId: 'u-mihail', role: 'owner', nickname: 'Mikhail_K' },
+      { userId: 'u-zaya', role: 'member', nickname: 'Zaya' },
+    ],
+    voice: [],
+  },
+]
+
+const CHATS: Record<
+  string,
+  { text: string; me?: boolean; ts: number; from?: string; fromNick?: string; id?: string; reactions?: { emoji: string; count: number }[]; attachment?: { kind: string; url: string; name?: string } }[]
+> = {
+  'u-kirpich': [
+    { text: 'Зайдёшь вечером? Ферму железа доделать надо', ts: ago(46 * 60_000) },
+    { id: 'dm-k2', text: 'Зайду после восьми', me: true, ts: ago(41 * 60_000), reactions: [{ emoji: '👍', count: 1 }, { emoji: '🔥', count: 1 }] },
+    { id: 'dm-k3', text: 'Я тебе координаты скинул в группу', ts: ago(9 * 60_000) },
+    { text: 'И возьми стекло, у нас кончилось', ts: ago(7 * 60_000) },
+    // Старое сообщение-стикер: стикеров больше не отправить, лента их показывает как были.
+    { text: '', ts: ago(6 * 60_000), attachment: { kind: 'sticker', url: '/emoji/eltaller/40.webp', name: 'Стикер' } },
+  ],
+  'u-nastya': [
+    { text: 'Скинь адрес сервера ещё раз', ts: ago(3 * 3_600_000) },
+    { text: 'srv-demo.millida.net', me: true, ts: ago(3 * 3_600_000 - 60_000) },
+  ],
+  'room-survival': [
+    { text: 'Собираемся в среду в девять', from: DEMO_ID, fromNick: DEMO_NICK, me: true, ts: ago(2 * DAY) },
+    { text: 'Я за, только позже подключусь', from: 'u-grom', fromNick: 'Grom228', ts: ago(2 * DAY - 600_000) },
+    { text: 'Координаты фермы: -240 64 810', from: 'u-kirpich', fromNick: 'Kirpich', ts: ago(26 * 60_000) },
+  ],
+}
+
+// ── Хостинг: один живой сервер на бесплатном тарифе ─────────────────────────
+
+const SERVER_ID = 'demo-server'
+const SERVER = {
+  id: SERVER_ID,
+  name: 'Наш выживач',
+  slug: 'nash-vyzhivach',
+  status: 'RUNNING',
+  address: 'srv-demo.millida.net:25565',
+  core: 'paper',
+  version: '1.21.4',
+  planName: 'Бесплатный',
+  planCode: 'free',
+  planRamMb: 2048,
+  planMaxPlayers: 10,
+  planFullAccess: false,
+  ramMb: 2048,
+  maxPlayers: 10,
+  playersOnline: 3,
+  planPriceKopecks: null as number | null,
+  expiresAt: null as string | null,
+  pendingRestart: [] as string[],
+}
+
+// m-demo-paid=1 — сервер на платном тарифе: открываются файлы, база, защита и прочие разделы «Ещё».
+const DEMO_PAID = import.meta.env.DEV && typeof localStorage !== 'undefined' && localStorage.getItem('m-demo-paid') === '1'
+if (DEMO_PAID) {
+  Object.assign(SERVER, {
+    planName: '8 ГБ', planCode: 'mc-8', planRamMb: 8192, planMaxPlayers: 40, planFullAccess: true, ramMb: 8192, maxPlayers: 40,
+    planPriceKopecks: 67_900, expiresAt: inDays(21),
+  })
+}
+
+const VDS_ID = 'demo-vds'
+const VDS_MACHINE = {
+  id: VDS_ID, hostname: 'bot-hub', os: 'ubuntu-24', state: 'running', ipv4: '203.0.113.7', network: 'public',
+  paidUntil: inDays(12), suspendedAt: null as string | null, deletedAt: null as string | null, purgeAfter: null as string | null,
+  plan: { name: '4 ГБ', cores: 2, memoryMb: 4096, diskGb: 50, priceKopecks: 39_000 },
+}
+
+const SERVER_DETAIL = {
+  ...SERVER,
+  canDelete: true,
+  customDomain: null,
+  iconLocked: false,
+  subscription: DEMO_PAID
+    ? { status: 'active', autoRenew: true, paidUntil: inDays(21), periodDays: 30, periodMonths: 1, renewMonths: 1, priceKopecks: 67_900, cashbackKopecks: 3_395, renewChargeKopecks: 67_900, renewCurrency: 'RUB' }
+    : null,
+  crashReason: null,
+  players: [
+    { id: 'p-1', nickname: DEMO_NICK, role: 'owner', banned: false, lastJoinAt: iso(ago(30 * 60_000)) },
+    { id: 'p-2', nickname: 'Kirpich', role: 'op', banned: false, lastJoinAt: iso(ago(2 * 3_600_000)) },
+    { id: 'p-3', nickname: 'Grom228', role: 'player', banned: false, lastJoinAt: iso(ago(20 * 60_000)) },
+    { id: 'p-4', nickname: 'Denis_Pro', role: 'player', banned: true, lastJoinAt: iso(ago(6 * DAY)) },
+  ],
+  rules: {
+    gamemode: 'survival',
+    difficulty: 'normal',
+    pvp: true,
+    keepInventory: false,
+    whitelist: false,
+    motd: 'Наш выживач',
+    motdLine2: 'Заходи, места хватит',
+    maxPlayers: 10,
+    levelType: 'default',
+    levelSeed: '',
+    levelName: 'world',
+    viewDistance: 8,
+    simulationDistance: 6,
+    spawnProtection: 16,
+    allowFlight: false,
+    onlineMode: false,
+    millidaAuth: true,
+    hardcore: false,
+    commandBlocks: true,
+    spawnMonsters: true,
+    spawnAnimals: true,
+    spawnNpcs: true,
+    mobGriefing: true,
+    allowNether: true,
+    generateStructures: true,
+    javaVersion: 21,
+  },
+}
+
+/** Ровная, но не мёртвая картинка нагрузки: экран управления должен выглядеть живым. */
+function serverStats() {
+  const t = Date.now() / 1000
+  return {
+    running: true,
+    cpuPercent: Math.round((34 + Math.sin(t / 7) * 11) * 10) / 10,
+    memoryUsedMb: Math.round(1180 + Math.sin(t / 11) * 90),
+    memoryLimitMb: 2048,
+    diskUsedMb: 3_720,
+    diskLimitMb: 10_240,
+  }
+}
+
+// ── Геометрия косметики для примерки ────────────────────────────────────────
+//
+// Настоящие модели лежат за `GET /v2/cosmetics/models/:id`, и он отвечает 401
+// без сессии — в браузере примерка мертва целиком, вещь просто не появляется
+// на фигуре. Подменить их все нельзя: каждая вещь нарисована под свою развёртку
+// (у каталога картинки 32×32, 36×36, 70×70, и закрашено в них 2–38% площади),
+// и коробка с чужими координатами выходит прозрачной.
+//
+// Поэтому здесь лежат формы только для трёх вещей, чья развёртка читается по
+// самой картинке: кепка (остров коробки 32×12 на картинке 32×32), плащ
+// (обычная развёртка плаща 64×32) и повседневный рюкзак (остров 24×16 на
+// картинке 36×36). На них примерка работает.
+// У остальных ответа нет, запрос уходит на прод, приходит 401 — и экран честно
+// говорит «Не удалось показать на фигуре: …». Чинится это на бэкенде: см.
+// отчёт, ручке нужен публичный доступ на чтение.
+
+/// Ответ ручки: `{ geometry }` с файлом Blockbench внутри — так его отдаёт сервер.
+const geo = /*@__NO_SIDE_EFFECTS__*/ (identifier: string, size: [number, number], bones: unknown[]) => ({
+  geometry: {
+    format_version: '1.12.0',
+    'minecraft:geometry': [
+      {
+        description: { identifier, texture_width: size[0], texture_height: size[1] },
+        bones,
+      },
+    ],
+  },
+})
+
+const DEMO_MODELS: Record<string, unknown> = {
+  // Кепка: тулья 8×4×8, развёртка коробкой с (0, 12) на картинке 32×32 —
+  // ровно тот остров, что видно в самой картинке вещи.
+  'geometry.cap': geo('geometry.cap', [32, 32], [
+    {
+      name: 'head',
+      pivot: [0, 24, 0],
+      cubes: [{ origin: [-4, 28, -4], size: [8, 4, 8], inflate: 0.3, uv: [0, 12] }],
+    },
+  ]),
+  // Плащ: коробка 10×16×1, развёртка с начала картинки — как у плаща в игре.
+  'geometry.basic_cape': geo('geometry.basic_cape', [64, 32], [
+    { name: 'cape', pivot: [0, 24, 2], cubes: [{ origin: [-5, 8, 2], size: [10, 16, 1], uv: [0, 0] }] },
+  ]),
+  // Рюкзак: 8×12×4 — ровно остров 24×16 на картинке 36×36.
+  'geometry.everyday_backpack': geo('geometry.everyday_backpack', [36, 36], [
+    { name: 'body', pivot: [0, 24, 0], cubes: [{ origin: [-4, 10, 2], size: [8, 12, 4], uv: [0, 0] }] },
+  ]),
+}
+
+/// Вещи, у которых в демо есть форма: их примерка работает. Настоящих моделей
+/// платной косметики в репозитории нет — он уходит в открытый код.
+export const DEMO_MODEL_IDS = import.meta.env.DEV ? Object.keys(DEMO_MODELS) : []
+
+const DEMO_WORN_KEY = 'm-demo-worn'
+
+function demoWorn(): unknown[] {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(DEMO_WORN_KEY) || '[]')
+    return Array.isArray(v) ? v : []
+  } catch {
+    return []
+  }
+}
+
+// ── Рубины: «моё» состояние поверх живых правил и цен ───────────────────────
+
+// Витрина экономики в dev: миллион рубинов, чтобы владелец мог всё купить и потрогать (23.09.2026).
+/** `&rubies=20000` — другой баланс демо-игрока (кадры ×10 без пополнения). */
+const DEMO_RUBIES = import.meta.env.DEV && typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('rubies')) || 0 : 0
+const RUBY_BALANCE = { balance: ECONOMY_SHOWCASE && !DEMO_USER ? 1_000_000 : DEMO_RUBIES || 2_340, earned: 5_120, spent: 2_780 }
+
+/** Пять ступеней редкости по цене вещи — подпись для витрины, не цена. */
+function rarityByPrice(price: number): [string, string] {
+  if (price >= 1_500) return ['LEGENDARY', 'Легендарная']
+  if (price >= 900) return ['EPIC', 'Эпическая']
+  if (price >= 500) return ['RARE', 'Редкая']
+  if (price >= 250) return ['UNCOMMON', 'Необычная']
+  return ['COMMON', 'Обычная']
+}
+
+interface CatalogItem {
+  id: string
+  name: string
+  slot: string
+  model?: string
+  preview?: string
+  priceRubies?: number
+  access?: string
+  staffOnly?: boolean
+}
+
+// ── Свои эмоции до загрузки на сервер ───────────────────────────────────────
+//
+// Наборы из docs/emotes отдаёт dev-сервер (scripts/dev-cosmetic-models.mjs):
+// позиции каталога — здесь, модели — через /__dev/cosmetic-models. На сервере
+// они пока только у команды (staffOnly), а цену и редкость владелец задаёт
+// перед запуском: демо ставит заглушки, чтобы вещь было видно на витрине.
+
+type AuthoredItem = CatalogItem & { names?: Record<string, string>; rarity?: string | null; priceRubies?: number | null }
+
+let authoredAsk: Promise<AuthoredItem[]> | null = null
+function authoredEmotes(): Promise<AuthoredItem[]> {
+  if (!authoredAsk) {
+    authoredAsk = fetch('/__dev/emote-catalog')
+      .then((r) => (r.ok ? (r.json() as Promise<{ items?: AuthoredItem[] }>) : { items: [] }))
+      .then((r) => (Array.isArray(r.items) ? r.items : []))
+      .catch(() => [])
+  }
+  return authoredAsk
+}
+
+const DEMO_AUTHORED_PRICE = 999
+
+function asDemoItem(item: AuthoredItem, lang: string): CatalogItem {
+  const { names, ...rest } = item
+  return {
+    ...rest,
+    name: names?.[lang] ?? names?.['en'] ?? item.name,
+    staffOnly: false,
+    priceRubies: item.priceRubies ?? DEMO_AUTHORED_PRICE,
+    rarity: item.rarity ?? 'RARE',
+  } as CatalogItem
+}
+
+function withAuthored(items: CatalogItem[], authored: AuthoredItem[], lang: string): CatalogItem[] {
+  const known = new Set(items.map((x) => x.id))
+  return [...items, ...authored.filter((x) => !known.has(x.id)).map((x) => asDemoItem(x, lang))]
+}
+
+/** Живой каталог с подмешанными своими эмоциями; без живого — ошибка, и экран повторит запрос. */
+async function demoCatalog(pathname: string): Promise<{ items: CatalogItem[] }> {
+  const [r, authored] = await Promise.all([live<{ items: CatalogItem[] }>(pathname), authoredEmotes()])
+  if (!r || !Array.isArray(r.items)) throw new Error('catalog')
+  const lang = new URLSearchParams(pathname.split('?')[1] ?? '').get('lang') ?? 'ru'
+  return { ...r, items: withAuthored(r.items, authored, lang) }
+}
+
+async function catalogItems(): Promise<CatalogItem[]> {
+  const [r, authored] = await Promise.all([live<{ items: CatalogItem[] }>('/cosmetics/catalog'), authoredEmotes()])
+  return withAuthored(r && Array.isArray(r.items) ? r.items : [], authored, 'ru').filter((x) => x && !x.staffOnly)
+}
+
+/** Что «куплено»: первые вещи живого каталога, чтобы коллекция была не пустой. */
+async function ownedCodes(): Promise<string[]> {
+  const items = await catalogItems()
+  const paid = items.filter((x) => x.access === 'PURCHASE')
+  const picked: string[] = []
+  for (let i = 0; i < paid.length && picked.length < 14; i += Math.max(1, Math.floor(paid.length / 14)))
+    picked.push(paid[i]!.id)
+  // Вещи с демо-геометрией — обязательно свои: иначе примерку не на чем показать.
+  for (const item of items)
+    if (item.model && DEMO_MODELS[item.model] && !picked.includes(item.id)) picked.push(item.id)
+  return picked
+}
+
+async function shopItems(slot?: string): Promise<{ items: unknown[] }> {
+  const owned = new Set(await ownedCodes())
+  const rubleKopecks = await live<{ packs?: { rubyKopecks?: number } }>('/rubies/rules').then(
+    (r) => (r && r.packs && r.packs.rubyKopecks) || 0,
+  )
+  const items = (await catalogItems())
+    .filter((x) => typeof x.priceRubies === 'number' && x.priceRubies! > 0)
+    .filter((x) => !slot || x.slot === slot)
+    .map((x) => {
+      const [rarity, rarityTitle] = rarityByPrice(x.priceRubies || 0)
+      return {
+        code: x.id,
+        name: x.name,
+        slot: x.slot,
+        rarity,
+        rarityTitle,
+        priceRubies: x.priceRubies || 0,
+        priceKopecks: Math.round((x.priceRubies || 0) * rubleKopecks),
+        previewUrl: x.preview || null,
+        owned: owned.has(x.id),
+      }
+    })
+  return { items }
+}
+
+/**
+ * Экономика вещей (контракт 23.09.2026): магазин дня, рентген, осколки,
+ * посылка, путь, PLUS. Состояние — src/components/shop/demoShop.ts.
+ * Девять пакетов рубинов (бэкенд 01.10.2026).
+ */
+const V3_PACKS = [
+  { code: 'handful', title: 'Горсть', rubies: 700, kopecks: 10000 },
+  { code: 'pouch', title: 'Мешочек', rubies: 1300, kopecks: 18000 },
+  { code: 'purse', title: 'Кошель', rubies: 1900, kopecks: 25000 },
+  { code: 'casket', title: 'Сундучок', rubies: 4200, kopecks: 50000 },
+  { code: 'hoard', title: 'Клад', rubies: 5600, kopecks: 65000 },
+  { code: 'trove', title: 'Россыпь', rubies: 7000, kopecks: 80000 },
+  { code: 'treasury', title: 'Казна', rubies: 10000, kopecks: 110000 },
+  { code: 'vault', title: 'Сокровищница', rubies: 14000, kopecks: 150000 },
+  { code: 'dragon', title: 'Драконий клад', rubies: 30000, kopecks: 300000 },
+]
+// /* @__PURE__ */: демо живёт только в dev; без метки вызов считается побочным эффектом и тянет в релиз ≈50 КБ данных.
+const economy = /* @__PURE__ */ demoEconomy({
+  catalog: catalogItems,
+  wallet: RUBY_BALANCE,
+  // Модель v3: 7 рубинов за рубль — прод ещё на старом курсе, демо показывает новый.
+  packs: async () => V3_PACKS,
+})
+
+/** Наборы и кейсы (02.10.2026): тот же кошелёк, покупки видны в /cosmetics/owned. */
+const setsDemo = /* @__PURE__ */ demoSets({
+  catalog: async () => (await catalogItems()) as DemoCatalogItem[],
+  wallet: RUBY_BALANCE,
+  ownedBases: ownedCodes,
+})
+
+/** Права демо-игрока: прежние вещи во всех расцветках + купленное наборами и кейсами. */
+async function ownedWithVariants() {
+  await setsDemo.ready()
+  const base = await ownedCodes()
+  const cat = (await catalogItems()) as DemoCatalogItem[]
+  const variants: Record<string, string[]> = {}
+  for (const code of base) {
+    const names = (cat.find((x) => x.id === code)?.variants || []).map((v) => v.name).filter(Boolean)
+    if (names.length) variants[code] = names
+  }
+  const extra = setsDemo.boughtVariants()
+  for (const code of Object.keys(extra)) variants[code] = Array.from(new Set([...(variants[code] || []), ...extra[code]!]))
+  return { items: Array.from(new Set([...base, ...setsDemo.boughtBases()])), variants }
+}
+
+async function inventory() {
+  const owned = await ownedCodes()
+  const items = await catalogItems()
+  const byId = new Map(items.map((x) => [x.id, x]))
+  const rows = owned
+    .map((code, i) => {
+      const it = byId.get(code)
+      if (!it) return null
+      const [rarity, rarityTitle] = rarityByPrice(it.priceRubies || 0)
+      return {
+        code,
+        name: it.name,
+        slot: it.slot,
+        rarity,
+        rarityTitle,
+        previewUrl: it.preview || null,
+        source: i % 3 === 0 ? 'chest' : 'shop',
+        since: iso(ago((i + 2) * 3 * DAY)),
+      }
+    })
+    .filter(Boolean) as { rarity: string }[]
+  const byRarity: Record<string, number> = {}
+  rows.forEach((r) => (byRarity[r.rarity] = (byRarity[r.rarity] || 0) + 1))
+  return {
+    items: rows,
+    count: rows.length,
+    catalogCount: items.length,
+    worthRubies: RUBY_BALANCE.spent,
+    points: rows.length * 12,
+    byRarity,
+  }
+}
+
+/** Живые правила; `&season-next=1` — объявлен новогодний сезон с 1 декабря (или через сутки, если оно прошло). */
+async function rulesOf() {
+  const rules = await live<Record<string, unknown>>('/rubies/rules')
+  if (!rules || new URLSearchParams(location.search).get('season-next') !== '1') return rules
+  const { newYearNext } = await import('../components/daily/demoNewYear')
+  const cat = await live<{ items?: { id: string; preview?: string | null }[] }>('/cosmetics/catalog')
+  return { ...rules, season: newYearNext(cat?.items ?? []) }
+}
+
+/**
+ * Ежедневный трек по схеме 23.09.2026 (src/components/daily/demoTrack.ts):
+ * день, стрик и прогресс вещи недели — «моё» состояние, вещи — из живого
+ * каталога косметики. `&daily-day=1..28` — сколько клеток сезона открыто
+ * (по умолчанию 4: первая забрана, три ждут), `&daily-plus=1` —
+ * вход с подпиской,
+ * `&daily-have=N` — сколько фрагментов уже собрано.
+ */
+let ladderItems: Promise<LiveItems> | null = null
+
+let demoPassOwned = false
+
+/** `&pass=1` — пропуск сезона продаётся (1 990), `&pass=b` — цена группы b (2 490), `&pass=plus` — куплен PLUS,
+ * `&pass=diamond` — куплен Diamond, `&pass=ending` — PLUS кончается через 2 дня (см. demoTier). */
+async function daily() {
+  const base = await dailyBase()
+  const mode = new URLSearchParams(location.search).get('pass')
+  if (!mode) return base
+  const price = mode === 'b' ? 2490 : 1990
+  const tiered = mode === 'plus' || mode === 'diamond' || mode === 'ending'
+  return { ...base, ...(demoPassOwned || tiered ? { plus: true } : {}), pass: { owned: demoPassOwned || tiered, price, arm: (mode === 'b' ? 'b' : 'a') as 'a' | 'b', includedInPlus: true, via: (tiered ? 'plus' : demoPassOwned ? 'pass' : null) as 'plus' | 'pass' | null } }
+}
+
+async function dailyBase() {
+  const q = new URLSearchParams(location.search)
+  // `&nyfire=zero|day1|fire5|burned|restored|late|lost|final|diamond` — календарь v3 с огоньком (demoLadder.ts), `&plus=plus|diamond` — с подпиской.
+  if (ladderScenario()) {
+    ladderItems ??= live<Parameters<typeof liveCalendarItems>[0]>('/rubies/rules').then(liveCalendarItems, () => new Map())
+    const items = await Promise.race([ladderItems, new Promise<null>((r) => setTimeout(() => r(null), 9000))])
+    return ladderStatus(q.get('plus') === 'plus' || q.get('plus') === 'diamond', items, q.get('plus') === 'diamond')
+  }
+  const cat = await live<{ items?: { id: string; name: string; preview?: string | null }[] }>('/cosmetics/catalog')
+  // `&daily-newyear=1` — новогодний сезон на 31 клетку (demoNewYear.ts), `&daily-diamond=1` — обе строки открыты целиком.
+  if (q.get('daily-newyear') === '1') {
+    const { newYearCells } = await import('../components/daily/demoNewYear')
+    return demoStatus({
+      day: Number(q.get('daily-day')) || undefined,
+      plus: q.get('daily-plus') === '1',
+      diamond: q.get('daily-diamond') === '1',
+      newyear: newYearCells(cat?.items ?? []),
+    })
+  }
+  // `&daily-shields=0..2` — щиты серии на неделю (по умолчанию 1).
+  const shields = q.has('daily-shields') ? Number(q.get('daily-shields')) : 1
+  // `&daily-active=0` — сегодня день серии ещё не засчитан.
+  return {
+    ...demoStatusOf(q, cat),
+    shields,
+    shieldsMax: q.get('daily-plus') === '1' ? 2 : 1,
+    shieldSaved: false,
+    activeToday: q.get('daily-active') !== '0',
+  }
+}
+
+function demoStatusOf(q: URLSearchParams, cat: { items?: { id: string; name: string; preview?: string | null }[] } | null) {
+  return demoStatus({
+    items: liveItems(cat && cat.items),
+    day: Number(q.get('daily-day')) || undefined,
+    plus: q.get('daily-plus') === '1',
+    have: q.has('daily-have') ? Number(q.get('daily-have')) : undefined,
+    // `&daily-chests=N` — сколько сундуков уже ждёт в «Моих сундуках» (скриншоты открытия).
+    chests: q.has('daily-chests') ? Number(q.get('daily-chests')) : undefined,
+    // `&daily-claimed=1` — всё открытое уже забрано: виден таймер до следующего.
+    claimed: q.get('daily-claimed') === '1',
+  })
+}
+
+/**
+ * Доски (GET /launcher/top?board=…). `&top-rank=N` — своё место (по умолчанию
+ * 127), `&top-rank=0` — не на доске.
+ */
+function boardTop(pathname: string) {
+  const q = new URLSearchParams(location.search)
+  const board = new URLSearchParams(pathname.split('?')[1] || '').get('board') || 'week'
+  const myRank = q.has('top-rank') ? Number(q.get('top-rank')) : 127
+  const NICKS = ['markizkit', 'Samoner', 'LapisCrit', 'JLalka', 'Artem_nik', 'holy_67', 'BlenderxXx', 'Razner', 'purty7', 'mlem', 'PinPointed', 'kotok_vozduh']
+  const top = board === 'streak' ? 22 : board === 'month' ? 180 : board === 'all' ? 2400 : 42
+  const valueAt = (rank: number) =>
+    board === 'streak' ? Math.max(1, top - Math.floor((rank - 1) / 9)) : Math.max(0.5, Math.round(top * (1 - (rank - 1) * 0.0045) * 10) / 10)
+  const FRIENDS_AT: Record<number, string> = { 4: 'Kirpich', 9: 'Grom228' }
+  const entry = (rank: number, nick: string, isFriend = false) => ({
+    rank, nick, slug: nick.toLowerCase(), head: null, value: valueAt(rank), likes: Math.max(0, 140 - rank * 3) + (rank % 7), isFriend,
+  })
+  const items = Array.from({ length: 100 }, (_, i) => {
+    const rank = i + 1
+    if (myRank === rank) return entry(rank, DEMO_NICK)
+    if (FRIENDS_AT[rank]) return entry(rank, FRIENDS_AT[rank]!, true)
+    return entry(rank, NICKS[i % NICKS.length] + (i >= NICKS.length ? '_' + i : ''))
+  })
+  return {
+    board,
+    from: board === 'week' || board === 'month' ? new Date(Date.now() - (board === 'week' ? 6 : 29) * DAY).toISOString().slice(0, 10) : null,
+    to: board === 'week' || board === 'month' ? new Date().toISOString().slice(0, 10) : null,
+    updatedAt: new Date().toISOString(),
+    items,
+    // На доске огоньков своё значение — серия демо-бонуса (4 дня).
+    me: myRank > 0 ? { ...entry(myRank, DEMO_NICK), ...(board === 'streak' ? { value: 4 } : {}) } : null,
+    friends: [entry(4, 'Kirpich', true), entry(9, 'Grom228', true), { ...entry(2140, 'Nastya_Lis', true), value: board === 'streak' ? 2 : 3.5 }],
+  }
+}
+
+/** Неоткрытые сундуки демо: магазин открывает их сам, одним раскрытием. */
+const PLAY = { seconds: 2 * 3600 + 26 * 60, claimed: 1 }
+function playChests() {
+  const earned = Math.min(3, Math.floor(PLAY.seconds / 3600))
+  return { earned, claimed: PLAY.claimed, ready: Math.max(0, earned - PLAY.claimed), limit: 3, nextInS: earned >= 3 ? null : 3600 * (earned + 1) - PLAY.seconds, chest: 'Обычный сундук' }
+}
+
+const DEMO_CHESTS: { id: string; tier: string; source: string; title: string; createdAt: string }[] =
+  // &chests — в «Моих сундуках» три сундука (скриншоты открытия).
+  import.meta.env.DEV && typeof location !== 'undefined' && location.search.includes('chests')
+    ? ['EPIC', 'RARE', 'COMMON'].map((tier, i) => ({ id: 'demo-ch-' + i, tier, source: 'playtime:hours10', title: 'За часы игры', createdAt: new Date().toISOString() }))
+    : []
+
+/** Задания магазина в демо: состояние живёт до перезагрузки вкладки. */
+const TASKS_MODE = import.meta.env.DEV && typeof location !== 'undefined' ? new URLSearchParams(location.search).get('tasks') || '' : ''
+const taskState: Record<'telegram' | 'discord', { linked: boolean; tries: number; claimed: boolean }> = {
+  telegram: { linked: TASKS_MODE === 'join' || TASKS_MODE === 'fail', tries: 0, claimed: false },
+  discord: { linked: TASKS_MODE === 'join' || TASKS_MODE === 'fail', tries: 0, claimed: false },
+}
+function demoTask(kind: 'telegram' | 'discord') {
+  const st = taskState[kind]
+  const view = () => ({
+    available: TASKS_MODE !== 'none',
+    amount: 300,
+    claimed: st.claimed,
+    linked: st.linked,
+    ...(kind === 'telegram'
+      ? { botUrl: 'https://t.me/MillidaServiceBot?start=demo', channelUrl: 'https://t.me/millida' }
+      : { inviteUrl: 'https://discord.gg/ec8xAhDSH7' }),
+  })
+  const claim = async () => {
+    await new Promise((r) => setTimeout(r, 1400))
+    if (!st.linked) return Promise.reject(new Error('http 400'))
+    st.tries += 1
+    if (TASKS_MODE === 'fail') return Promise.reject(new Error('http 503'))
+    if (st.tries < 2) return Promise.reject(new Error('http 400'))
+    st.claimed = true
+    RUBY_BALANCE.balance += 300
+    return { ...view(), granted: true, balance: RUBY_BALANCE.balance }
+  }
+  return { view, claim }
+}
+
+/** Забранный бонус меняет кошелёк демо: рубины и осколки видны в шапке магазина. */
+async function dailyCredit(res: DailyClaim): Promise<DailyClaim> {
+  const got = res.granted || []
+  const rubies = got.reduce((n, g) => n + (g.kind === 'RUBIES' ? g.amount : 0), 0)
+  const shards = got.reduce((n, g) => n + (g.kind === 'SHARDS' ? g.amount : 0), 0)
+  // Сундуков в бонусе нет (23.09.2026, 22:22): клетка — осколки, рубины или вещь.
+  await economy.credit({ rubies, shards })
+  return { ...res, balance: RUBY_BALANCE.balance }
+}
+
+/**
+ * Код автора в демо: один настоящий код SLAVAMINE, выбор помнится до закрытия
+ * вкладки, сундук за первый код — один раз. `&cc-off=1` — служба без адресов
+ * кодов (как прод до выкатки): все ответы 404.
+ */
+const DEMO_CC_KEY = 'm-demo-creator'
+const DEMO_CC_BONUS_KEY = 'm-demo-creator-bonus'
+const DEMO_CREATORS: Record<string, { code: string; name: string; avatarUrl: null }> = {
+  SLAVAMINE: { code: 'SLAVAMINE', name: 'SlavaMine', avatarUrl: null },
+}
+const ccOff = () => new URLSearchParams(location.search).get('cc-off') === '1'
+function creatorCode(method: string, body: any): unknown {
+  if (ccOff()) return Promise.reject(new Error('http 404'))
+  const read = () => {
+    try {
+      return JSON.parse(sessionStorage.getItem(DEMO_CC_KEY) || 'null')
+    } catch {
+      return null
+    }
+  }
+  const write = (v: unknown) => {
+    try {
+      if (v) sessionStorage.setItem(DEMO_CC_KEY, JSON.stringify(v))
+      else sessionStorage.removeItem(DEMO_CC_KEY)
+    } catch {}
+  }
+  if (method === 'DELETE') {
+    write(null)
+    return { code: null }
+  }
+  if (method === 'POST') {
+    const found = DEMO_CREATORS[String((body && body.code) || '').trim().toUpperCase()]
+    if (!found) return Promise.reject(new Error('Код не найден'))
+    const cur = { ...found, since: new Date().toISOString() }
+    write(cur)
+    let first = false
+    try {
+      first = sessionStorage.getItem(DEMO_CC_BONUS_KEY) !== '1'
+      sessionStorage.setItem(DEMO_CC_BONUS_KEY, '1')
+    } catch {}
+    if (first) DEMO_CHESTS.push({ id: 'demo-cc-chest', tier: 'RARE', source: 'creator', title: 'Код автора', createdAt: new Date().toISOString() })
+    return { ...cur, bonus: first ? { chestId: 'demo-cc-chest', tier: 'RARE' } : null }
+  }
+  return read() || { code: null }
+}
+
+// ── Таблица ответов ─────────────────────────────────────────────────────────
+
+type Handler = (path: string, method: string, body: any) => unknown | Promise<unknown>
+
+const ok = () => ({ ok: true })
+
+/** Ответ долгого запроса: отдаём не сразу, иначе цикл опроса крутится без пауз. */
+const HOLD_MS = 25_000
+const hold = <T>(value: T): Promise<T> => new Promise((done) => setTimeout(() => done(value), HOLD_MS))
+
+/** Путь без строки запроса. */
+const bare = (p: string) => p.split('?')[0] || ''
+
+let demoLfgMine: unknown = null
+
+/* Пати в демо и в витрине dev-приложения: второго игрока под рукой нет, поэтому за
+   напарников играют боты. Их можно позвать из «Позвать друга» или найти поиском; они
+   здороваются, отвечают на реплики, голосуют за предложения, сами зовут в PvP и
+   отмечаются готовыми — на них проверяется весь путь пати. */
+interface DemoBot {
+  id: string
+  nick: string
+  /** Через сколько бот отвечает на предложение и отмечается готовым. */
+  voteMs: number
+  readyMs: number
+}
+const DEMO_BOTS: DemoBot[] = [
+  { id: 'u-kirpich', nick: 'Kirpich', voteMs: 1600, readyMs: 2400 },
+  { id: 'u-grom', nick: 'Grom228', voteMs: 3400, readyMs: 4200 },
+  { id: 'u-nastya', nick: 'Nastya_Lis', voteMs: 2400, readyMs: 1800 },
+]
+/** Боты в меню «Позвать друга» в витрине dev-приложения (в демо они и так есть среди друзей). */
+export const SHOWCASE_FRIENDS: { userId: string; nickname: string; online: boolean; place: 'launcher' | 'game'; playing?: boolean; serverName?: string }[] = import.meta.env.DEV
+  ? [
+      { userId: 'u-kirpich', nickname: 'Kirpich', online: true, place: 'launcher' },
+      { userId: 'u-grom', nickname: 'Grom228', online: true, place: 'game', playing: true, serverName: 'Анархия' },
+      { userId: 'u-nastya', nickname: 'Nastya_Lis', online: true, place: 'launcher' },
+    ]
+  : []
+const DEMO_PVP = { kind: 'server', ref: 'mpvp.millida.host', version: '', title: 'PvP-дуэли', game: '26.2' }
+/** Комнаты в показе в форме `GET /v2/rooms`: наши серверы и серверы клиентов хостинга с включённой галочкой. */
+const V = { type: 'vanilla', verified: true, name: '' }
+const roomAgo = (h: number) => Date.now() - h * 3_600_000
+const DEMO_ROOMS = [
+  { id: 'room-1', private: false, source: 'millida', name: 'Kotost SMP', address: 'mpvp.millida.host', online: 214, max: 0, version: '26.2', modded: false, loader: null, modpack: null, lang: 'ru', region: 'msk', ping: 24, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: roomAgo(900), mode: '' },
+  { id: 'room-2', private: false, source: 'millida', name: 'Анархия MCRU', address: 'mcru.me', online: 1380, max: 0, version: '1.21.11', modded: false, loader: null, modpack: null, lang: 'ru', region: 'msk', ping: 31, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: roomAgo(2000), mode: '' },
+  { id: 'room-3', private: false, source: 'hosting', name: 'SkyFarm', address: 'skyfarm.millida.host', online: 37, max: 60, version: '1.21.11', modded: false, loader: null, modpack: null, lang: 'ru', region: 'msk', ping: 38, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: roomAgo(30), mode: '' },
+  { id: 'room-4', reserved: 1, private: false, source: 'hosting', name: 'Выживание Кирпича', address: 'kirpich.millida.host', online: 12, max: 20, version: '1.21.4', modded: false, loader: null, modpack: null, lang: 'ru', region: 'msk', ping: 41, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: roomAgo(5), mode: '' },
+  { id: 'room-5', private: false, source: 'hosting', name: 'BedWars у Грома', address: 'grom-bw.millida.host', online: 16, max: 16, version: '1.21.11', modded: false, loader: null, modpack: null, lang: 'ru', region: 'fra', ping: 92, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: roomAgo(2), mode: 'minigame' },
+  { id: 'room-6', private: false, source: 'hosting', name: 'ТехноМагия: острова', address: 'tm-isles.millida.host', online: 9, max: 30, version: '1.21.1', modded: true, loader: 'NeoForge', modpack: 'ТехноМагия', lang: 'ru', region: 'msk', ping: 45, pack: { type: 'catalog', verified: true, name: 'ТехноМагия', catalogId: 'technomagic' }, onlineMode: false, packSize: 251_658_240, unknownMods: 0, createdAt: roomAgo(48), mode: '' },
+  { id: 'room-7', private: true, source: 'hosting', name: 'Прятки с друзьями', address: '', online: 3, max: 12, version: '1.21.11', modded: false, loader: null, modpack: null, lang: 'ru', region: 'msk', ping: 36, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: roomAgo(1), mode: 'minigame' },
+  { id: 'room-8', private: false, source: 'hosting', name: 'Creative Build', address: 'cbuild.millida.host', online: 5, max: 40, version: '1.20.1', modded: true, loader: 'Fabric', modpack: null, lang: 'ru', region: 'ams', ping: 118, pack: { type: 'custom', verified: false, name: 'Build Pack' }, onlineMode: false, packSize: null, unknownMods: 3, createdAt: roomAgo(12), mode: '' },
+  { id: 'room-9', private: false, source: 'hosting', name: 'Лицензионный SMP', address: 'lic-smp.millida.host', online: 22, max: 50, version: '1.21.11', modded: false, loader: null, modpack: null, lang: 'ru', region: 'msk', ping: 29, pack: V, onlineMode: true, packSize: null, unknownMods: 0, createdAt: roomAgo(70), mode: '' },
+  { id: 'room-10', reserved: 2, private: false, source: 'hosting', name: 'Cobblemon RU', address: 'cobble.millida.host', online: 41, max: 80, version: '1.21.1', modded: true, loader: 'Fabric', modpack: 'Cobblemon', lang: 'ru', region: 'msk', ping: 52, pack: { type: 'catalog', verified: true, name: 'Cobblemon Official', catalogId: 'cobblemon' }, onlineMode: false, packSize: 419_430_400, unknownMods: 0, createdAt: roomAgo(200), mode: '' },
+  { id: 'room-11', private: false, source: 'hosting', name: 'Сборка Хрена', address: 'hren.millida.host', online: 2, max: 10, version: '1.20.1', modded: true, loader: 'Forge', modpack: null, lang: 'ru', region: 'nsk', ping: 186, pack: { type: 'custom', verified: false, name: '' }, onlineMode: false, packSize: null, unknownMods: 7, createdAt: roomAgo(0.5), mode: '' },
+  { id: 'room-12', private: false, source: 'hosting', name: 'Lucky Blocks', address: 'lucky.millida.host', online: 14, max: 24, version: '1.21.11', modded: false, loader: null, modpack: null, lang: 'ru', region: 'msk', ping: 33, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: roomAgo(9), mode: 'minigame' },
+  { id: 'room-13', private: false, source: 'hosting', name: 'Chill Survival EU', address: 'chill-eu.millida.host', online: 18, max: 40, version: '1.21.11', modded: false, loader: null, modpack: null, lang: 'en', region: 'fra', ping: 74, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: roomAgo(20), mode: '' },
+  { id: 'room-14', private: false, source: 'hosting', name: 'Українське виживання', address: 'ua-surv.millida.host', online: 11, max: 30, version: '1.21.4', modded: false, loader: null, modpack: null, lang: 'uk', region: 'waw', ping: 63, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: roomAgo(40), mode: '' },
+  { id: 'room-15', private: false, source: 'hosting', name: 'Qazaq SkyBlock', address: 'kz-sky.millida.host', online: 6, max: 20, version: '1.21.11', modded: false, loader: null, modpack: null, lang: 'kk', region: 'ala', ping: 140, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: roomAgo(3), mode: '' },
+]
+/** Своя комната в показе: после «Создать комнату» на платном сервере она встаёт в список. */
+let demoMyRoom: any = null
+const demoChat: { id: string; from: string; nick: string; text: string; at: number }[] = []
+let demoChatN = 0
+let demoInviteGone = false
+let demoQueueAt = 0
+/** `?host=paid` — у демо-аккаунта платный сервер хостинга; без него — бесплатный. */
+const demoHostPaid = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('host') === 'paid'
+let demoParty: any = null
+let demoSearchAt = 0
+let demoPoke: (() => void) | null = null
+/** Канала с сервером в демо нет: пати перечитывается по этому толчку. */
+export function setDemoPartyPoke(fn: (() => void) | null) {
+  demoPoke = fn
+}
+const demoLine = (userId: string, nickname: string, text: string, system = false) => ({
+  id: 'l' + Math.random().toString(36).slice(2), userId, nickname, text, at: Date.now(), ...(system ? { system: true } : {}),
+})
+const demoSay = (line: unknown) => {
+  if (demoParty) demoParty.chat = [...demoParty.chat, line].slice(-40)
+}
+const demoSys = (text: string) => demoSay(demoLine('', '', text, true))
+const demoLater = (ms: number, run: () => void) =>
+  setTimeout(() => {
+    if (!demoParty) return
+    run()
+    demoParty.rev++
+    demoPoke?.()
+  }, ms)
+const botsIn = (): DemoBot[] => (demoParty ? DEMO_BOTS.filter((b) => demoParty.members.some((m: any) => m.userId === b.id)) : [])
+const botFree = (): DemoBot | undefined => DEMO_BOTS.find((b) => !demoParty || !demoParty.members.some((m: any) => m.userId === b.id))
+const demoFull = () => !!demoParty && demoParty.members.length >= demoParty.capacity
+const demoOffer = (byId: string, target: any) => ({
+  id: 'p' + Math.random().toString(36).slice(2), byId, target, at: Date.now(), expiresAt: Date.now() + 60_000, answers: { [byId]: true },
+})
+function demoAccept() {
+  const target = demoParty.proposal.target
+  demoParty.target = target
+  demoParty.targetRev++
+  demoParty.proposal = null
+  for (const m of demoParty.members) {
+    m.ready = false
+    m.have = null
+  }
+  demoSys('Идём: ' + target.title)
+  const rev = demoParty.targetRev
+  // Боты «ставят сборку» и отмечаются готовыми — каждый в своём темпе.
+  for (const b of botsIn())
+    demoLater(b.readyMs, () => {
+      const m = demoParty.members.find((x: any) => x.userId === b.id)
+      if (m && demoParty.target && demoParty.targetRev === rev) {
+        m.ready = true
+        m.have = { kind: demoParty.target.kind, ref: demoParty.target.ref, version: demoParty.target.version }
+      }
+    })
+}
+/** Все в пати ответили «да» — предложение принято. */
+function demoSettle() {
+  const p = demoParty?.proposal
+  if (p && demoParty.members.every((m: any) => p.answers[m.userId] === true)) demoAccept()
+}
+/** Боты отвечают на открытое предложение: тот, кто предложил, уже «за». */
+function demoBotsVote() {
+  const p = demoParty?.proposal
+  if (!p) return
+  for (const b of botsIn()) {
+    if (p.answers[b.id] === true) continue
+    demoLater(b.voteMs, () => {
+      const cur = demoParty.proposal
+      if (!cur || cur.id !== p.id) return
+      cur.answers = { ...cur.answers, [b.id]: true }
+      demoSettle()
+    })
+  }
+}
+function demoPropose(byId: string, nick: string, target: any) {
+  demoParty.proposal = demoOffer(byId, target)
+  demoSys(nick + ' предлагает: ' + target.title)
+  demoBotsVote()
+}
+function demoPartyNew() {
+  demoParty = {
+    id: 'demo-party', leaderId: DEMO_ID, capacity: 10, maxCapacity: 20, targetRev: 1, rev: 1, launch: null, target: null,
+    members: [{ userId: DEMO_ID, nickname: DEMO_NICK, avatarUrl: null, role: 'leader', ready: false, joinedAt: 1, have: null }],
+    voice: [], chat: [], proposal: null, room: { open: false, since: null },
+  }
+  return demoParty
+}
+/* Комнаты ботов в списке «Найти пати»: у каждой своя цель; пока я не в ней — она «открыта». */
+// Адрес как в ownServer.ANARCHY: импорт оттуда замыкает круг демо ↔ состояние.
+const DEMO_ANARCHY = { kind: 'server', ref: 'mcru.me', version: '', title: 'Анархия MCRU', game: '1.21.11' }
+const demoRooms = () =>
+  DEMO_BOTS.filter((b) => !demoParty || !demoParty.members.some((m: any) => m.userId === b.id)).map((b, i) => ({
+    id: 'room-' + b.id,
+    host: { userId: b.id, nickname: b.nick, avatarUrl: null },
+    target: i === 0 && b.id === DEMO_BOTS[0]!.id ? DEMO_PVP : DEMO_ANARCHY,
+    size: 1,
+    capacity: 3,
+    since: Date.now() - (i + 1) * 47_000,
+    members: [{ userId: b.id, nickname: b.nick, avatarUrl: null }],
+  }))
+/** Комнаты ботов на цель из ключа `вид|ссылка|версия`: строка «Ищут компанию» в лобби. */
+function demoHere(key: string) {
+  const [kind, ref] = key.split('|')
+  const rooms = demoRooms().filter((r) => r.target.kind === kind && r.target.ref === ref)
+  const first = rooms[0]
+  return {
+    rooms: rooms.length,
+    people: rooms.reduce((n, r) => n + r.size, 0),
+    ...(first ? { roomId: first.id } : {}),
+    members: rooms.flatMap((r) => r.members).slice(0, 4),
+  }
+}
+/** Вхожу в комнату бота: он лидер, цель уже выбрана, остаётся отметиться готовым. */
+function demoJoinRoom(id: string) {
+  const b = DEMO_BOTS.find((x) => 'room-' + x.id === id)
+  if (!b) return false
+  const target = b.id === DEMO_BOTS[0]!.id ? DEMO_PVP : DEMO_ANARCHY
+  demoParty = {
+    id: 'demo-party', leaderId: b.id, capacity: 10, maxCapacity: 20, targetRev: 2, rev: 1, launch: null, target,
+    members: [
+      { userId: b.id, nickname: b.nick, avatarUrl: null, role: 'leader', ready: true, joinedAt: 1, have: null },
+      { userId: DEMO_ID, nickname: DEMO_NICK, avatarUrl: null, role: 'member', ready: false, joinedAt: Date.now(), have: null },
+    ],
+    voice: [{ userId: b.id, since: Date.now(), muted: false, screen: false }],
+    chat: [], proposal: null, room: { open: true, since: Date.now() - 60_000 },
+  }
+  demoSys(DEMO_NICK + ' зашёл')
+  return true
+}
+function demoBotJoins(b: DemoBot) {
+  if (!demoParty) demoPartyNew()
+  if (demoFull() || demoParty.members.some((m: any) => m.userId === b.id)) return
+  demoParty.members.push({ userId: b.id, nickname: b.nick, avatarUrl: null, role: 'member', ready: false, joinedAt: Date.now(), have: null })
+  demoParty.voice = [...demoParty.voice, { userId: b.id, since: Date.now(), muted: false, screen: false }]
+  demoSys(b.nick + ' зашёл')
+  // Зашёл в комнату с объявленной целью — сразу ставит её и отмечается готовым.
+  if (demoParty.target) {
+    const rev = demoParty.targetRev
+    demoLater(b.readyMs, () => {
+      const m = demoParty.members.find((x: any) => x.userId === b.id)
+      if (m && demoParty.target && demoParty.targetRev === rev) {
+        m.ready = true
+        m.have = { kind: demoParty.target.kind, ref: demoParty.target.ref, version: demoParty.target.version }
+      }
+    })
+  }
+}
+function demoBotLeaves(userId: string) {
+  const b = DEMO_BOTS.find((x) => x.id === userId)
+  demoParty.members = demoParty.members.filter((m: any) => m.userId !== userId)
+  demoParty.voice = demoParty.voice.filter((v: any) => v.userId !== userId)
+  if (demoParty.proposal) {
+    const { [userId]: _gone, ...rest } = demoParty.proposal.answers
+    demoParty.proposal.answers = rest
+    if (demoParty.proposal.byId === userId) demoParty.proposal = null
+  }
+  demoSys((b ? b.nick : 'Игрок') + ' вышел')
+  demoSettle()
+}
+/** Ответ бота на реплику: на «пвп» зовёт в дуэли, на остальное отвечает по смыслу. */
+function demoBotReply(text: string) {
+  const b = botsIn()[0]
+  if (!b) return
+  const t = text.toLowerCase()
+  const answer = /пвп|pvp|дуэл/.test(t)
+    ? 'го, кидаю'
+    : /готов/.test(t)
+      ? 'я тоже готов'
+      : /привет|ку\b|хай|здаров/.test(t)
+        ? 'привет!'
+        : /минут|подожд|ща|сек/.test(t)
+          ? 'ок, жду'
+          : /не могу|потом|ухожу/.test(t)
+            ? 'жаль, давай позже'
+            : /выжив|анарх|сервер|сборк/.test(t)
+              ? 'я за, предлагай кнопкой снизу'
+              : ['го', 'давай', 'я за', 'ок', 'норм'][Math.floor(Math.random() * 5)]!
+  demoLater(1300, () => {
+    demoSay(demoLine(b.id, b.nick, answer))
+    if (/пвп|pvp|дуэл/.test(t) && !demoParty.proposal) demoPropose(b.id, b.nick, DEMO_PVP)
+  })
+}
+const demoPartyReply = () => ({ party: demoParty ? structuredClone(demoParty) : null })
+if (import.meta.env.DEV && typeof location !== 'undefined' && /[?&]party=1\b/.test(location.search)) {
+  demoPartyNew()
+  demoBotJoins(DEMO_BOTS[0]!)
+}
+
+/* Входящее приглашение в показе: ?party=invite — Kirpich зовёт через 2 с, ?party=invite-old — оно истекает через 10 с. */
+let demoInvites: any[] = []
+if (import.meta.env.DEV && typeof location !== 'undefined' && /[?&]party=invite(-old)?\b/.test(location.search)) {
+  const life = /party=invite-old/.test(location.search) ? 12_000 : 600_000
+  setTimeout(() => {
+    const b = DEMO_BOTS[0]!
+    demoInvites = [{ id: 'demo-inv', partyId: 'demo-party', from: { userId: b.id, nickname: b.nick, avatarUrl: null }, size: 1, capacity: 3, title: null, expiresAt: Date.now() + life }]
+    demoPoke?.()
+  }, 2000)
+}
+
+/**
+ * Вещь в одно нажатие в `?preview=user`: служба отвечает «страница оплаты», через 6 с
+ * после открытия — «оплачено, вещь выдана». Только dev.
+ */
+const PAY_PATHS = /^\/launcher\/pay\/(item|pack|demo-[^/]+)$|^\/core\/wallet\/topups\/demo-[^/]+\/payment-init$/
+const PAY_PREVIEW = (): boolean => {
+  try {
+    return !!import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).has('preview') && !('__TAURI_INTERNALS__' in window)
+  } catch {
+    return false
+  }
+}
+const demoPays = new Map<string, number>()
+const demoPayStart = (kind: string, kopecks: number) => {
+  const topupId = 'demo-' + kind + '-' + Date.now().toString(36)
+  demoPays.set(topupId, Date.now())
+  return { status: 'topup', kind, topupId, checkoutUrl: 'https://millida.net/checkout/topup/' + topupId, amountKopecks: kopecks, missingKopecks: kopecks }
+}
+const demoPayState = (p: string) => {
+  const topupId = p.split('/').pop() || ''
+  const done = Date.now() - (demoPays.get(topupId) ?? Date.now()) > 6_000
+  return { topupId, paid: done, done, failed: false }
+}
+
+/**
+ * Хостинг и комнаты при нехватке баланса (`?preview=user&bal=…`): служба отказывает с суммой, пополнение
+ * с намерением «оплачивается» через 6 с, ещё через 4 с служба «создаёт» сервер. Только dev.
+ */
+const demoHostPays = new Map<string, { paidAt: number; name: string }>()
+const demoBought: { id: string; name: string; address: string; status: string; version: string; planCode: string }[] = []
+async function demoHostCreate(body: any): Promise<unknown> {
+  if (!body?.planCode) return { id: 'demo-srv' }
+  const quotes = await live<any[]>('/hosting/plans/quotes?brand=millida&lang=ru').catch(() => [])
+  const q = (quotes || []).find((x) => x.code === body.planCode)
+  const term = (q?.terms || []).find((x: any) => x.months === (body.months || 1) && !x.holiday)
+  const price = term?.payKopecks ?? q?.priceMinor ?? 0
+  const missing = price - demoMoney().balance.kopecks
+  if (missing <= 0) return { id: 'demo-srv' }
+  const ask = Math.max(Math.ceil(missing / 100) * 100, 10_000)
+  return Promise.reject(
+    new Error(INSUFFICIENT_FUNDS_PREFIX + JSON.stringify({ code: 'INSUFFICIENT_FUNDS', displayCurrency: 'RUB', missingMinor: missing, missingKopecks: missing, topupCurrencyOptions: [{ currency: 'RUB', amountMinor: ask }] })),
+  )
+}
+/** «Служба» создаёт сервер через 4 с после оплаты: список серверов спрашивают уже без статуса пополнения. */
+const demoHostSettle = () => {
+  for (const [id, pay] of demoHostPays) {
+    if (!pay.paidAt && Date.now() - (demoPays.get(id) ?? Date.now()) > 6_000) pay.paidAt = Date.now()
+    if (pay.paidAt && Date.now() - pay.paidAt > 4_000 && !demoBought.some((s) => s.id === 'bought-' + id))
+      demoBought.unshift({ id: 'bought-' + id, name: pay.name, address: 'demo-' + id.slice(-5) + '.millida.host', status: 'STARTING', version: '1.21.11', planCode: 'std-4' })
+  }
+}
+const demoHostStatus = (p: string) => {
+  const id = p.split('/')[4] || ''
+  demoHostSettle()
+  return { topupId: id, status: Date.now() - (demoPays.get(id) ?? Date.now()) > 6_000 ? 'PAID' : 'PENDING' }
+}
+
+const ROUTES: [RegExp, Handler][] = [
+  [/^\/core\/wallet\/topup$/, (_p, method, body) => {
+    if (method !== 'POST') return undefined
+    const topupId = 'demo-host-' + Date.now().toString(36)
+    demoPays.set(topupId, Date.now())
+    demoHostPays.set(topupId, { paidAt: 0, name: String(body?.intent?.meta?.roomName || 'Мой сервер') })
+    return { topupId }
+  }],
+  [/^\/core\/wallet\/topups\/demo-[^/]+\/status$/, (p) => demoHostStatus(p)],
+  [/^\/launcher\/pay\/item$/, (_p, _m, body) => ({ ...demoPayStart('ruby-pack-item', 14_900), price: 0, pack: (body && body.pack) || 'pinch' })],
+  [/^\/launcher\/pay\/demo-[^/]+$/, (p) => demoPayState(p)],
+  [/^\/launcher\/pay\/pack$/, (_p, _m, body) => ({ ...demoPayStart('ruby-pack', 151_100), pack: (body && body.pack) || 'pinch' })],
+  [/^\/core\/wallet\/topups\/demo-[^/]+\/payment-init$/, (p) =>
+    new URLSearchParams(location.search).has('pay-browser') ? { method: 'sbp' } : { method: 'sbp', sbpQrUrl: 'https://qr.nspk.ru/AS10003P3RH0LJ2A9ENVPIJ' + p.split('/')[4]!.slice(-6).toUpperCase() + '?type=02&bank=100000000008&sum=151100&cur=RUB&crc=C08B' }],
+  [/^\/party$/, (_p, method) => {
+    if (method === 'POST' && !demoParty) demoPartyNew()
+    const invites = demoInvites.filter((i) => i.expiresAt > Date.now())
+    return { me: DEMO_ID, invites, safety: { ageBracket: '13_15', newAccount: false }, ...demoPartyReply() }
+  }],
+  [/^\/party\/invites\/[^/]+\/accept$/, () => {
+    const inv = demoInvites.find((i) => i.expiresAt > Date.now())
+    demoInvites = []
+    if (!inv) return Promise.reject(new Error('Приглашение устарело'))
+    demoJoinRoom('room-' + inv.from.userId)
+    if (demoParty) demoParty.room = { open: false, since: null }
+    return demoPartyReply()
+  }],
+  [/^\/party\/invites\/[^/]+\/decline$/, () => {
+    demoInvites = []
+    return { ok: true }
+  }],
+  [/^\/rooms\/mine$/, () => {
+    if (localStorage.getItem('m-demo-noserver') === '1') return { servers: [] }
+    const paid = demoHostPaid()
+    return {
+      servers: [
+        { id: SERVER_ID, name: SERVER.name, address: 'nash-vyzhivach.millida.host', version: SERVER.version, running: true, canCreateRoom: paid, isRoom: paid && !!demoMyRoom, roomId: demoMyRoom ? 'room-mine' : null, tariffEndsAt: Date.now() + 2 * 86_400_000 - 3_600_000, joins7d: 37 },
+        ...(paid ? [{ id: 'demo-srv-2', name: 'Тестовый', address: 'test-srv.millida.host', version: '1.21.11', running: false, canCreateRoom: false, isRoom: false }] : []),
+      ],
+    }
+  }],
+  [/^\/rooms\/[^/]+\/players$/, () => ({
+    players: ['Grom228', 'Kirpich', 'Nastya_Lis', 'Steve_2011', 'MineDanya', 'Lera_Pixel', 'Tolik777', 'zhenya_pvp', 'CubeKing', 'Vasya_Builder', 'NochnayaSova', 'Artyom_Volk'].map(
+      (name, i) => ({ name, uuid: 'demo-uuid-' + i, since: Date.now() - (i * 7 + 3) * 60_000, role: i === 1 ? 'mod' : '' }),
+    ),
+    me: new URLSearchParams(location.search).get('room-me') === 'mod' ? 'mod' : 'owner',
+  })],
+  [/^\/rooms\/join$/, (_p, _m, body) => {
+    const code = String(body?.code || '').toUpperCase()
+    if (code === 'BAN1') return Promise.reject(Object.assign(new Error('http 403'), { code: 'ROOM_BANNED' }))
+    if (code !== 'HIDE42') return Promise.reject(Object.assign(new Error('http 404'), { code: 'ROOM_NOT_FOUND' }))
+    return { address: 'hide.millida.host', roomId: 'room-7' }
+  }],
+  // Персональные котировки хостинга: `&exp=b` — группа B опыта «Год −40%» (как на сайте), без параметра — группа A.
+  [/^\/hosting\/experiments$/, () => ({ arms: {}, trial8: new URLSearchParams(location.search).get('exp') === 'b' ? 'B' : 'A' })],
+  [/^\/hosting\/plans\/quotes/, async () => {
+    const list = await live<any[]>('/hosting/plans/quotes?brand=millida&lang=ru')
+    if (new URLSearchParams(location.search).get('exp') !== 'b') return list
+    return list.map((q) => ({
+      ...q,
+      terms: (q.terms || []).map((t: any) => {
+        if (t.months !== 12) return t
+        const listK = q.priceMinor * 12
+        const pay = Math.round((listK * 0.6) / 100) * 100
+        return { ...t, listKopecks: listK, discountBps: 4000, discountKopecks: listK - pay, payKopecks: pay, perMonthKopecks: Math.round(pay / 12), badge: 'лучшая цена' }
+      }),
+    }))
+  }],
+  [/^\/rooms\/demand/, () => ({ searching: 312 })],
+  [/^\/rooms\/invites/, (_p, method) => {
+    if (method === 'DELETE') {
+      demoInviteGone = true
+      return { ok: true }
+    }
+    const on = new URLSearchParams(location.search).get('invite') === '1' && !demoInviteGone
+    return { invites: on ? [{ id: 'inv-1', from: 'Kirpich', roomId: 'room-3', roomName: 'SkyFarm' }] : [] }
+  }],
+  [/^\/rooms\/wizard\/plan/, async (p) => {
+    // Настоящие тарифы хостинга Kotost: первый платный, где комфортно помещаются игроки (сборка модов — от 8 ГБ).
+    const q = new URLSearchParams(p.split('?')[1] || '')
+    const slots = Number(q.get('slots')) || 10
+    const modpack = q.get('pack') === 'modpack'
+    const plans = ((await live<any[]>('/hosting/plans?brand=millida').catch(() => [])) || []).filter((x) => x.priceKopecks > 0).sort((a, b) => a.priceKopecks - b.priceKopecks)
+    const pick = plans.find((x) => (x.playersComfort || x.maxPlayers) >= slots && (!modpack || x.ramMb >= 8192)) || plans[plans.length - 1]
+    if (!pick) return Promise.reject(Object.assign(new Error('http 404'), { code: 'WIZARD_NO_PLAN' }))
+    return { tariff: pick.code, name: pick.name, ram: pick.ramMb / 1024, slots: pick.playersComfort || pick.maxPlayers, priceRub: Math.round(pick.priceKopecks / 100) }
+  }],
+  [/^\/rooms\/[^/]+\/reserve$/, (_p, method) => (method === 'DELETE' ? { ok: true } : { reservedUntil: Date.now() + 5 * 60_000, slotsLeft: 3 })],
+  [/^\/rooms\/[^/]+\/chat/, (p, method, body) => {
+    if (method === 'POST') {
+      demoChat.push({ id: 'm' + ++demoChatN, from: 'launcher', nick: 'Ты', text: String(body?.text || '').slice(0, 200), at: Date.now() })
+      return { ok: true }
+    }
+    const after = Number(new URLSearchParams(p.split('?')[1] || '').get('after')) || 0
+    if (!demoChat.length) {
+      const seed: [string, 'game' | 'launcher', string][] = [['Grom228', 'game', 'го на спавн, ждём'], ['Kirpich', 'launcher', 'качаю сборку, 2 минуты'], ['Nastya_Lis', 'game', 'я уже тут, кто со мной?'], ['', 'game', 'Steve_2011 присоединился к игре']]
+      seed.forEach(([nick, from, text], i) => demoChat.push({ id: 'm' + ++demoChatN, from, nick, text, at: Date.now() - (3 - i) * 40_000 }))
+    }
+    return { messages: demoChat.filter((m) => Number(m.id.slice(1)) > after) }
+  }],
+  [/^\/rooms\/[^/]+\/invite$/, (_p, method) => (method === 'POST' ? { ok: true } : { code: 'NASH42', link: 'https://millida.net/room/NASH42' })],
+  [/^\/rooms\/[^/]+\/report$/, () => ({ ok: true })],
+  [/^\/rooms\/[^/]+\/queue$/, (_p, method) => {
+    if (method === 'DELETE') {
+      demoQueueAt = 0
+      return { ok: true }
+    }
+    if (method === 'POST') demoQueueAt = Date.now()
+    const left = Math.max(0, 3 - Math.floor((Date.now() - demoQueueAt) / 5000))
+    return { position: Math.max(1, left), freeSlots: left ? 0 : 1, ready: !left }
+  }],
+  [/^\/rooms\/[^/]+\/(kick|ban|mods)(\/[^/]+)?$/, () => ({ ok: true })],
+  [/^\/rooms\/[^/]+$/, (_p, method, body) => {
+    if (method === 'PATCH') {
+      if (demoMyRoom && typeof body?.name === 'string') demoMyRoom = { ...demoMyRoom, name: body.name, private: !!body.private }
+      return { ok: true }
+    }
+    if (method !== 'DELETE') return undefined
+    demoMyRoom = null
+    return { ok: true }
+  }],
+  [/^\/rooms$/, (_p, method, body) => {
+    if (method === 'POST') {
+      const bought = demoBought.find((x) => x.id === body?.serverId)
+      if (bought) return { room: { address: bought.address, code: 'PAID42' } }
+      if (!demoHostPaid() || body?.serverId !== SERVER_ID) return Promise.reject(Object.assign(new Error('http 403'), { code: 'PARTY_SHOWCASE_PAID_ONLY' }))
+      demoMyRoom = { id: 'room-mine', private: false, source: 'hosting', name: SERVER.name, address: 'nash-vyzhivach.millida.host', online: 1, max: 20, version: SERVER.version, modded: false, loader: null, modpack: null, lang: 'ru', region: 'msk', ping: 27, pack: V, onlineMode: false, packSize: null, unknownMods: 0, createdAt: Date.now(), mode: '' }
+      return { room: demoMyRoom }
+    }
+    const rooms = (demoMyRoom ? [...DEMO_ROOMS, demoMyRoom] : DEMO_ROOMS).map((r: any, i: number) => ({ ...r, sessionStartedAt: r.online > 0 ? Date.now() - (47 + i * 37) * 60_000 : 0 }))
+    return { rooms, total: rooms.length }
+  }],
+  [/^\/hosting\/servers\/[^/]+\/settings$/, (_p, method, body) => {
+    if (method !== 'PATCH' || typeof body?.partyShowcase !== 'boolean') return undefined
+    if (!demoHostPaid()) return Promise.reject(new Error('http 403'))
+    demoMyRoom = body.partyShowcase
+      ? { id: 'room-mine', private: false, source: 'hosting', name: SERVER.name, address: 'nash-vyzhivach.millida.host', online: 0, max: 20, version: SERVER.version, modded: false, loader: null, modpack: null }
+      : null
+    return { ok: true }
+  }],
+  [/^\/party\/rooms$/, () => ({ rooms: demoRooms(), seeking: demoSeeking() })],
+  [/^\/party\/seeking$/, (p) => {
+    const key = new URLSearchParams(p.split('?')[1] || '').get('target')
+    return key === null ? demoSeeking() : { ...demoSeeking(), here: demoHere(key) }
+  }],
+  // Ссылка-приглашение в пати: другу — одна ссылка.
+  [/^\/party\/code$/, () => ({ code: 'AB23CD45', url: 'https://millida.net/party/AB23CD45', expiresAt: Date.now() + 3_600_000 })],
+  [/^\/party\/quick$/, (_p, _m, body) => {
+    const target = body?.target
+    if (!target) return Promise.reject(new Error('Нет цели'))
+    // Бот с такой целью в комнате — садимся к нему; иначе открываем свою и через 5 с к нам заходит Grom228.
+    const room = demoRooms().find((r) => r.target.kind === target.kind && r.target.ref === target.ref)
+    if (room && demoJoinRoom(room.id)) return { ...demoPartyReply(), joined: true }
+    if (!demoParty) demoPartyNew()
+    demoParty.target = target
+    demoParty.targetRev++
+    demoParty.room = { open: true, since: Date.now() }
+    demoLater(5000, () => {
+      const b = DEMO_BOTS.find((x) => x.nick === 'Grom228') || botFree()
+      if (b && demoParty.room?.open && !demoFull()) demoBotJoins(b)
+    })
+    return { ...demoPartyReply(), joined: false }
+  }],
+  [/^\/party\/rooms\/[^/]+\/join$/, (p) => {
+    const id = decodeURIComponent(bare(p).split('/')[3] || '')
+    if (!demoJoinRoom(id)) return Promise.reject(new Error('Комнаты больше нет'))
+    return demoPartyReply()
+  }],
+  [/^\/party\/room$/, (_p, _m, body) => {
+    if (!demoParty) demoPartyNew()
+    if (body?.target) {
+      demoParty.target = body.target
+      demoParty.targetRev++
+    }
+    demoParty.room = { open: !!body?.open, since: body?.open ? Date.now() : null }
+    // В открытую комнату через несколько секунд заходит случайный игрок — бот.
+    if (body?.open)
+      demoLater(4200, () => {
+        const b = botFree()
+        if (b && demoParty.room?.open && !demoFull()) demoBotJoins(b)
+      })
+    return demoPartyReply()
+  }],
+  [/^\/party\/room\/close$/, () => {
+    if (demoParty) demoParty.room = { open: false, since: null }
+    return demoPartyReply()
+  }],
+  [/^\/party\/leave$/, () => {
+    demoParty = null
+    demoSearchAt = 0
+    return { party: null }
+  }],
+  [/^\/party\/kick$/, (_p, _m, body) => {
+    if (demoParty && body?.userId && body.userId !== DEMO_ID) demoBotLeaves(String(body.userId))
+    return demoPartyReply()
+  }],
+  [/^\/party\/invite$/, (_p, _m, body) => {
+    const b = DEMO_BOTS.find((x) => x.id === body?.userId)
+    if (!demoParty) demoPartyNew()
+    // Бот «видит» приглашение и заходит через пару секунд; остальным в показе звать некого.
+    if (b) demoLater(2200, () => demoBotJoins(b))
+    return { ok: true, simulated: !!b }
+  }],
+  [/^\/party\/chat$/, (_p, _m, body) => {
+    if (!demoParty) return demoPartyReply()
+    const text = String(body?.text || '').slice(0, 300)
+    demoSay(demoLine(DEMO_ID, DEMO_NICK, text))
+    demoBotReply(text)
+    return demoPartyReply()
+  }],
+  [/^\/party\/propose$/, (_p, _m, body) => {
+    if (!demoParty || !body?.target) return demoPartyReply()
+    demoPropose(DEMO_ID, DEMO_NICK, body.target)
+    return demoPartyReply()
+  }],
+  [/^\/party\/propose\/answer$/, (_p, _m, body) => {
+    const p = demoParty?.proposal
+    if (!p) return demoPartyReply()
+    if (body?.yes) {
+      p.answers = { ...p.answers, [DEMO_ID]: true }
+      demoSettle()
+    } else {
+      demoSys(DEMO_NICK + ' не хочет: ' + p.target.title)
+      demoParty.proposal = null
+    }
+    return demoPartyReply()
+  }],
+  [/^\/party\/(target|ready|launch|capacity|promote)$/, (p, _m, body) => {
+    if (demoParty && /target$/.test(bare(p)) && body?.target) {
+      demoParty.target = body.target
+      demoParty.targetRev++
+      // Лидер выбрал сервер — каждый сразу готов: в пати уже согласились играть вместе.
+      for (const m of demoParty.members) {
+        m.ready = m.role === 'leader'
+        m.have = m.role === 'leader' ? { kind: body.target.kind, ref: body.target.ref, version: body.target.version } : null
+      }
+      const rev = demoParty.targetRev
+      for (const b of botsIn())
+        demoLater(Math.min(900, b.readyMs / 3), () => {
+          const m = demoParty.members.find((x: any) => x.userId === b.id)
+          if (m && demoParty.target && demoParty.targetRev === rev) {
+            m.ready = true
+            m.have = { kind: demoParty.target.kind, ref: demoParty.target.ref, version: demoParty.target.version }
+          }
+        })
+    }
+    if (demoParty && /ready$/.test(bare(p))) {
+      const me = demoParty.members.find((m: any) => m.userId === DEMO_ID)
+      if (me) {
+        me.ready = !!body?.ready
+        me.have = body?.have || null
+      }
+      // В комнате бота лидер — он: все готовы, и он запускает.
+      if (me?.ready && demoParty.leaderId !== DEMO_ID && demoParty.target)
+        demoLater(1800, () => {
+          demoParty.launch = { seq: Date.now(), at: Date.now(), addr: null, target: demoParty.target }
+        })
+    }
+    if (demoParty && /capacity$/.test(bare(p))) {
+      const n = Number(body?.capacity)
+      if (!Number.isInteger(n) || n < Math.max(2, demoParty.members.length) || n > demoParty.maxCapacity) return Promise.reject(new Error('Мест в пати — от 2 до ' + demoParty.maxCapacity))
+      demoParty.capacity = n
+    }
+    if (demoParty && /promote$/.test(bare(p)) && body?.userId) {
+      for (const m of demoParty.members) m.role = m.userId === body.userId ? 'leader' : 'member'
+      demoParty.leaderId = body.userId
+    }
+    if (demoParty && /launch$/.test(bare(p)) && demoParty.target) {
+      demoParty.launch = { seq: Date.now(), at: Date.now(), addr: body?.addr ?? null, target: demoParty.target }
+    }
+    return demoPartyReply()
+  }],
+  [/^\/party\/voice\/.*$/, () => Promise.reject(new Error('В показе голоса нет'))],
+  [/^\/party\/friends$/, () => ({ parties: [] })],
+  [/^\/party\/lfg\/requests$/, () => ({
+    requests: demoSearchAt && Date.now() - demoSearchAt > 3000 && !demoFull() && botFree() ? [{ id: 'demo-req' }] : [],
+  })],
+  [/^\/party\/lfg\/requests\/[^/]+\/accept$/, () => {
+    const b = botFree()
+    if (b) demoBotJoins(b)
+    // Поиск идёт дальше, пока пати не полная: второй бот найдётся чуть позже.
+    demoSearchAt = demoFull() || !botFree() ? 0 : Date.now() + 5000
+    return {}
+  }],
+  [/^\/party\/lfg\/remove$/, () => {
+    demoLfgMine = null
+    demoSearchAt = 0
+    return {}
+  }],
+  [/^\/party\/lfg$/, (_p, method, body) => method === 'POST' ? (() => {
+    const tags = (typeof body === 'string' ? JSON.parse(body) : body)?.tags
+    demoLfgMine = { id: 'demo-mine', user: { userId: DEMO_ID, nickname: DEMO_NICK, avatarUrl: null }, size: 1, capacity: 3,
+      createdAt: Date.now(), expiresAt: Date.now() + 3600_000, requested: false, tags }
+    demoSearchAt = Date.now()
+    if (!demoParty) demoPartyNew()
+    return {}
+  })() : method === 'GET' ? { mine: demoLfgMine, cards: [] } : undefined],
+  // Код автора
+  [/^\/launcher\/creator-code$/, (_p, method, body) => creatorCode(method, body)],
+  [/^\/creator-codes\/public\/[^/]+$/, (p) => {
+    if (ccOff()) return Promise.reject(new Error('http 404'))
+    const c = DEMO_CREATORS[decodeURIComponent(bare(p).split('/').pop() || '').toUpperCase()]
+    return c || Promise.reject(new Error('Код не найден'))
+  }],
+  // Кто я, кошелёк, приватность
+  [/^\/users\/me$/, async () => ({
+    id: DEMO_ID,
+    nickname: DEMO_NICK,
+    avatarUrl: null,
+    email: 'demo@millida.net',
+    createdAt: iso(ago(400 * DAY)),
+  })],
+  [/^\/users\/me\/privacy$/, (_p, _m, body) => ({
+    showActivity: true,
+    showFriends: true,
+    showPlaytime: true,
+    showAchievements: true,
+    showMarket: false,
+    showServers: true,
+    ...(body || {}),
+  })],
+  [/^\/me\/money$/, () => demoMoney()],
+  [/^\/pricing$/, () => demoPricing()],
+  // Каталог: одна покупка, у платной сборки доступа нет — видно и «Купить», и «Куплено».
+  [/^\/catalog\/purchases\/me$/, () => [
+    {
+      id: 'demo-p1',
+      item: {
+        slug: 'bsl-shaders-dlya-minecraft',
+        title: 'BSL Shaders',
+        type: 'SHADER',
+        iconUrl: 'https://cdn.millida.trade/forum/dl/90b5702e-dd02-4fd8-ba3b-01e8a23a5812.webp',
+      },
+      kind: 'ONE_TIME',
+      status: 'SETTLED',
+      amountKopecks: 19900,
+      accessUntil: null,
+      createdAt: iso(ago(3 * DAY)),
+    },
+  ]],
+  [/^\/catalog\/items\/[^/]+\/access$/, () => ({ pricing: 'SUBSCRIPTION', priceKopecks: 25900, hasAccess: false, isOwner: false, source: null, expiresAt: null, subscription: null })],
+  [/^\/core\/blocks$/, () => ({ items: [] })],
+  [/^\/core\/blocks\//, ok],
+
+  // Игровой профиль и гардероб
+  [/^\/launcher\/game-profile$/, async () => ({
+    uuid: DEMO_UUID,
+    uuidDashed: DEMO_UUID_DASHED,
+    name: DEMO_NICK,
+    model: 'classic',
+    skinUrl: await demoSkinUrl(),
+    capeUrl: null,
+    accountNick: DEMO_NICK,
+    publicSlug: 'slavamine',
+    nameConflict: false,
+  })],
+  [/^\/launcher\/wardrobe$/, async () => {
+    // `&newbie` — новичок без своего скина: в лобби манекен и путь новичка.
+    if (NEWBIE) return { items: [], active: { skinUrl: null, capeUrl: null, model: 'classic' } }
+    const hd = demoHdSkin()
+    if (hd)
+      return {
+        items: [{ id: 'w-hd', kind: 'skin', name: 'HD', url: hd.url, model: 'classic', source: hd.source, createdAt: iso(ago(40 * DAY)) }],
+        active: { skinUrl: hd.url, capeUrl: null, model: 'classic' },
+      }
+    return {
+    items: [
+      { id: 'w-1', kind: 'skin', name: 'Мой основной', url: await demoSkinUrl(), model: 'classic', source: 'upload', createdAt: iso(ago(30 * DAY)) },
+      // Второй — тонкие руки: на нём видно, что кнопка «Удалить» не уходит под руку.
+      { id: 'w-2', kind: 'skin', name: 'Лёгкий', url: await demoSkinUrl(), model: 'slim', source: 'upload', createdAt: iso(ago(12 * DAY)) },
+    ],
+    active: { skinUrl: await demoSkinUrl(), capeUrl: null, model: 'classic' },
+    }
+  }],
+  [/^\/launcher\/newbie$/, () => (NEWBIE ? nbView() : Promise.reject(new Error('http 404')))],
+  [/^\/launcher\/newbie\/claim$/, (_p, _m, body) => {
+    const id = String(body?.step || '')
+    const st = nbState[id]
+    if (!st) return Promise.reject(new Error('http 400'))
+    nbView()
+    if (!st.done || st.claimed) return { granted: false, shards: 0 }
+    st.claimed = true
+    if (id === 'friend') nbState.server!.done = true
+    return { granted: true, shards: NB_REWARD[id as keyof typeof NB_REWARD] }
+  }],
+  [/^\/launcher\/wardrobe\//, async () => ({ skinUrl: await demoSkinUrl(), capeUrl: null, model: 'classic' })],
+  [/^\/launcher\/game-texture$/, async () => ({ skinUrl: await demoSkinUrl(), capeUrl: null, model: 'classic' })],
+  [/^\/launcher\/rewards$/, () => ({
+    items: [
+      { code: 'hours-10', title: 'Первые десять часов', task: 'Наиграть 10 часов', hint: 'Время считает лаунчер', unit: 'seconds', goal: 36_000, progress: 36_000, done: true, claimed: true, capeUrl: null },
+      { code: 'hours-50', title: 'Полсотни часов', task: 'Наиграть 50 часов', hint: 'Время считает лаунчер', unit: 'seconds', goal: 180_000, progress: 104_400, done: false, claimed: false, capeUrl: null },
+      { code: 'friends-5', title: 'Своя компания', task: 'Добавить 5 друзей', hint: 'Друзья на экране «Друзья»', unit: 'count', goal: 5, progress: 6, done: true, claimed: false, capeUrl: null },
+    ],
+  })],
+
+  // Подписка PLUS
+  [/^\/launcher\/plus$/, async () => {
+    const rules = await live<{ packs?: { plus?: { priceKopecks?: number; items?: number } } }>('/rubies/rules')
+    const plus = (rules && rules.packs && rules.packs.plus) || null
+    const tier = demoTier()
+    return {
+      active: !!tier,
+      tier,
+      paidUntil: tier ? inDays(new URLSearchParams(location.search).get('pass') === 'ending' ? 2 : 19) : null,
+      canceled: false,
+      priceKopecks: (plus && plus.priceKopecks) || 0,
+      items: (plus && plus.items) || 0,
+      checkout: demoForeign() ? 'dollar-wallet' : 'gateway',
+      checkoutOptions: [demoForeign() ? 'dollar-wallet' : 'gateway'],
+      quote: demoQuote(29900),
+      // Сроки 1 и 3 месяца, как отдаёт служба: окно PLUS показывает переключатель срока.
+      terms: [
+        { tier: 'PLUS', months: 1, priceKopecks: 29900, discountPct: 0, available: true, availableFrom: null },
+        { tier: 'PLUS', months: 3, priceKopecks: 79900, discountPct: 11, available: true, availableFrom: null },
+        { tier: 'DIAMOND', months: 1, priceKopecks: 53900, discountPct: 0, available: true, availableFrom: null },
+        { tier: 'DIAMOND', months: 3, priceKopecks: 143900, discountPct: 11, available: true, availableFrom: null },
+      ],
+      ...(await economy.plus()),
+    }
+  }],
+  [/^\/rubies\/welcome\/claim$/, () => economy.welcomeClaim()],
+
+  // Рубины
+  [/^\/rubies\/balance$/, () => RUBY_BALANCE],
+  [/^\/rubies\/rules$/, rulesOf],
+  [/^\/rubies\/daily$/, daily],
+  // Сезон: `{ day, row }` — клетка, без тела — старая ручка «забрать сегодня».
+  [/^\/rubies\/daily\/claim$/, async (_p, _m, body) =>
+    dailyCredit(
+      (ladderScenario() ? ladderClaim : demoClaim)(await daily(), RUBY_BALANCE.balance, body && body.day ? { day: Number(body.day), row: body.row === 'plus' ? 'plus' : 'free' } : null),
+    )],
+  [/^\/rubies\/daily\/claim-all$/, async () =>
+    dailyCredit(ladderScenario() ? ladderClaim(await daily(), RUBY_BALANCE.balance, 'all') : demoClaim(await daily(), RUBY_BALANCE.balance, 'all'))],
+  [/^\/rubies\/pass\/buy$/, () => {
+    const price = new URLSearchParams(location.search).get('pass') === 'b' ? 2490 : 1990
+    if (RUBY_BALANCE.balance < price) return Promise.reject(Object.assign(new Error('Не хватает рубинов'), { status: 402 }))
+    RUBY_BALANCE.balance -= price
+    demoPassOwned = true
+    return { owned: true, price, arm: price === 2490 ? 'b' : 'a', balance: RUBY_BALANCE.balance }
+  }],
+  [/^\/rubies\/daily\/restore$/, async () => ladderRestore(await daily(), RUBY_BALANCE)],
+  [/^\/rubies\/sets$/, () => setsDemo.sets()],
+  [/^\/rubies\/sets\/buy$/, (_p, _m, body) => setsDemo.buy(body || {})],
+  [/^\/rubies\/cases$/, () => setsDemo.cases()],
+  [/^\/rubies\/cases\/open$/, (_p, _m, body) => setsDemo.open(body || {})],
+  [/^\/rubies\/cases\/[^/]+$/, (p) => setsDemo.contents(decodeURIComponent(bare(p).split('/').pop() || ''))],
+  [/^\/rubies\/wishlist$/, () => economy.wishlist()],
+  [/^\/rubies\/topup$/, (_p, _m, body) => economy.topup(body || {})],
+  // Сундуки не копятся: открытые исчезают. Бонус сундуков больше не даёт.
+  [/^\/rubies\/chests$/, () => ({ pending: DEMO_CHESTS.slice(), opened: [] })],
+  // Старая витрина (items) и магазин дня по контракту — один адрес, оба ответа.
+  [/^\/rubies\/shop$/, async (p) => ({
+    ...(await shopItems(new URLSearchParams(p.split('?')[1] || '').get('slot') || undefined)),
+    ...(await economy.shop()),
+  })],
+  [/^\/rubies\/shop\/wish$/, (_p, _m, body) => economy.wish(body || {})],
+  [/^\/rubies\/shop\/gift\/claim$/, () => economy.giftClaim()],
+  [/^\/rubies\/xray\/buy$/, (_p, _m, body) => economy.xrayBuy(body || {})],
+  [/^\/rubies\/shards$/, () => economy.workshop()],
+  [/^\/rubies\/shards\/craft$/, (_p, _m, body) => economy.craft(body || {})],
+  [/^\/rubies\/fragments\/complete$/, (_p, _m, body) => economy.completeFragments(body || {})],
+  [/^\/rubies\/weekly$/, () => economy.weekly()],
+  [/^\/rubies\/weekly\/claim$/, (_p, _m, body) => economy.weeklyClaim(body || {})],
+  [/^\/rubies\/weekly\/boost$/, (_p, _m, body) => economy.weeklyBoost(body || {})],
+  [/^\/rubies\/inventory$/, inventory],
+  [/^\/rubies\/progress$/, async () => ({
+    ...(await economy.progress()),
+    hours: 29,
+    items: [
+      { code: 'h5', title: 'Пять часов', hours: 5, hoursDone: 5, chest: 'COMMON', rubies: 50, done: true, claimed: true },
+      { code: 'h25', title: 'Двадцать пять часов', hours: 25, hoursDone: 25, chest: 'RARE', rubies: 150, done: true, claimed: false },
+      { code: 'h50', title: 'Полсотни часов', hours: 50, hoursDone: 29, chest: 'EPIC', rubies: 300, done: false, claimed: false },
+    ],
+  })],
+
+  // Новая покупка (source из контракта) идёт в экономику; старая — прежний ответ.
+  [/^\/rubies\/shop\/buy$/, (_p, _m, body) =>
+    body && body.source && body.source !== 'wardrobe'
+      ? economy.buy(body)
+      : { code: (body && body.code) || '', name: 'Вещь', spent: 0, balance: RUBY_BALANCE.balance }],
+  [/^\/rubies\/packs\/buy$/, () => ({ pack: 'demo', rubies: 0, kopecks: 0, balance: RUBY_BALANCE.balance })],
+  [/^\/rubies\/promo$/, () => ({ code: '', rubies: 0, chest: null, item: null, balance: RUBY_BALANCE.balance })],
+  [/^\/rubies\/chests\/[^/]+\/open$/, (p) => {
+    // Модель предметов v2: слот сундука — фрагменты вещи (demoOpen в chestDrops.ts).
+    const at = DEMO_CHESTS.findIndex((c) => p.includes('/' + c.id + '/'))
+    const chest = at >= 0 ? DEMO_CHESTS.splice(at, 1)[0] : undefined
+    return demoOpen(chest?.id || 'ch-1', isTier(chest?.tier) ? chest.tier : 'COMMON')
+  }],
+  [/^\/rubies\/progress\/[^/]+\/claim$/, () => ({ code: 'h25', title: 'Двадцать пять часов', hours: 25, hoursDone: 25, chest: 'RARE', rubies: 150, done: true, claimed: true })],
+
+  // Косметика
+  [/^\/cosmetics\/owned$/, () => ownedWithVariants()],
+  // Надетое помнится до закрытия вкладки: лобби показывает то, что надели в
+  // гардеробе, как у вошедшего игрока.
+  [/^\/cosmetics\/equipped$/, () => ({ players: { [DEMO_UUID]: demoWorn() } })],
+  [/^\/cosmetics\/wardrobe$/, (_p, _m, body) => {
+    const items = (body && Array.isArray(body.items) && body.items) || []
+    try {
+      sessionStorage.setItem(DEMO_WORN_KEY, JSON.stringify(items))
+    } catch {}
+    return { ok: true, applied: items.length }
+  }],
+  [/^\/cosmetics\/catalog$/, (p) => demoCatalog(p)],
+  // Эффекты (магазин, раздел «Эффекты»): каталог службы, покупка и надевание в памяти вкладки.
+  [/^\/cosmetics\/effects$/, () => demoEffectShelves()],
+  [/^\/cosmetics\/effects\/buy$/, (_p, _m, body) => demoEffectBuy(body || {}, RUBY_BALANCE)],
+  [/^\/cosmetics\/effects\/equip$/, (_p, _m, body) => demoEffectEquip(body || {})],
+  [/^\/cosmetics\/models\//, (p) => {
+    const id = decodeURIComponent(bare(p).replace('/cosmetics/models/', ''))
+    return DEMO_MODELS[id]
+  }],
+
+  // Приглашения: две засчитанных, тебя тоже позвали (плитки подарков)
+  [/^\/launcher\/referrals\/me$/, () => {
+    const t = (friends: number, plusDays: number, chest: string | null, chestName: string | null, perks: { id: string; kind: string; name: string }[], delayed: boolean) => ({
+      friends, plusDays, chest, chestName, perks, delayed, reached: friends <= 2, granted: friends <= 1,
+    })
+    return {
+      code: 'K7M2QX9R',
+      link: 'https://millida.net/?ref=K7M2QX9R',
+      deepLink: 'millida://invite/K7M2QX9R',
+      qualified: 2,
+      pending: 1,
+      perFriendPlusDays: 1,
+      rules: { playSeconds: 3600, playDays: 1, dailyLimit: 3, accountCap: 30 },
+      earned: { plusDays: 5, chests: 0 },
+      perks: [{ id: 'badge-leader', kind: 'badge', name: 'Вожак' }],
+      invitee: {
+        badge: { id: 'badge-newcomer', kind: 'badge', name: 'Новичок команды' },
+        rubies: 50,
+        chest: { tier: 'COMMON', granted: false, playSeconds: 1500, needSeconds: 3600 },
+        plus: { days: 2, granted: false },
+      },
+      tiers: [
+        t(1, 3, null, null, [{ id: 'badge-leader', kind: 'badge', name: 'Вожак' }], false),
+        t(3, 0, 'COMMON', 'Обычный сундук', [{ id: 'frame-team', kind: 'frame', name: 'Команда' }], false),
+        t(5, 14, null, null, [{ id: 'icon-spark', kind: 'icon', name: 'Искра' }], true),
+        t(10, 30, 'RARE', 'Редкий сундук', [{ id: 'title-pack', kind: 'title', name: 'Лидер стаи' }, { id: 'icon-flame', kind: 'icon', name: 'Пламя' }], true),
+        t(25, 0, 'EPIC', 'Эпический сундук', [{ id: 'icon-amethyst', kind: 'icon', name: 'Аметист' }, { id: 'badge-animated', kind: 'badge', name: 'Живой вожак' }], true),
+        t(50, 0, null, null, [{ id: 'icon-legend', kind: 'icon', name: 'Легенда' }, { id: 'badge-legend', kind: 'badge', name: 'Легенда' }], true),
+      ],
+      next: { friends: 3, left: 1 },
+      friends: [
+        { nickname: 'Kirill_7', status: 'qualified', wait: null, playSeconds: 7200, invitedAt: iso(ago(6 * DAY)), qualifiedAt: iso(ago(4 * DAY)) },
+        { nickname: 'MiaCraft', status: 'qualified', wait: null, playSeconds: 7200, invitedAt: iso(ago(3 * DAY)), qualifiedAt: iso(ago(1 * DAY)) },
+        { nickname: 'Fedya', status: 'pending', wait: 'play', playSeconds: 3000, invitedAt: iso(ago(1 * DAY)), qualifiedAt: null },
+      ],
+      invitedBy: { nickname: 'Daniil', status: 'pending' },
+      canApply: false,
+    }
+  }],
+  [/^\/launcher\/referrals\/lookup$/, () => ({ found: true, nickname: 'Daniil' })],
+  [/^\/launcher\/referrals\/onboarding$/, ok],
+  [/^\/launcher\/plus\/checkout$/, () => ({ checkoutPath: '/checkout/subscription/demo.preview', checkoutUrl: 'https://millida.net/checkout/subscription/demo.preview' })],
+
+  [/^\/launcher\/top$/, (p) => boardTop(p)],
+  // Лайк на доске топа: в демо не уходит на прод (там 401/429 по IP владельца).
+  [/^\/users\/[^/]+\/like$/, () => ({ liked: true })],
+  [/^\/rubies\/daily\/active$/, daily],
+  [/^\/friends\/streaks$/, () => ({ streaks: { 'u-kirpich': 23, 'u-grom': 6, 'u-nastya': 2, 'u-mihail': 41 } })],
+  // Сундуки за игру: сегодня наиграно 2 часа, один сундук забран, третий — через 34 минуты.
+  [/^\/rubies\/play-chests$/, () => playChests()],
+  [/^\/rubies\/play-chests\/claim$/, () => {
+    const st = playChests()
+    if (st.ready <= 0) return Promise.reject(new Error('http 409'))
+    PLAY.claimed += 1
+    const chestId = 'demo-play-' + PLAY.claimed
+    DEMO_CHESTS.push({ id: chestId, tier: 'COMMON', source: 'play', title: 'За игру', createdAt: new Date().toISOString() })
+    return { ...playChests(), chestId }
+  }],
+  // Задания «Подпишись на Telegram» и «Вступи в Discord» (магазин). `&tasks=join` — оба
+  // аккаунта привязаны, `&tasks=none` — задания выключены (бот не админ канала).
+  // Первое «Проверить» у каждого отвечает «подписки не видно», второе платит: так
+  // видны оба исхода. `&tasks=fail` — «Проверить» всегда отвечает «Telegram не ответил».
+  [/^\/rubies\/(telegram|discord)$/, (p) => demoTask(p.includes('/telegram') ? 'telegram' : 'discord').view()],
+  [/^\/rubies\/(telegram|discord)\/claim$/, (p) => demoTask(p.includes('/telegram') ? 'telegram' : 'discord').claim()],
+  [/^\/users\/me\/discord\/link-url$/, () => ({ url: 'https://discord.com/oauth2/authorize?demo=1' })],
+  [/^\/rubies\/progress\/hours1\/claim$/, () => ({ code: 'hours1', title: 'Первый час', hours: 1, hoursDone: 1, chest: 'Обычный сундук', rubies: 0, done: true, claimed: true })],
+
+  // Друзья, заявки, группы, переписка
+  [/^\/friends$/, () => ({ friends: FRIENDS })],
+  [/^\/friends\/requests$/, () => ({ incoming: REQ_IN, outgoing: REQ_OUT })],
+  [/^\/friends\/rooms$/, (_p, method, body) =>
+    method === 'POST'
+      ? { id: 'room-new', title: (body && body.title) || 'Новая группа', ownerId: DEMO_ID, members: [{ userId: DEMO_ID, role: 'owner', nickname: DEMO_NICK }], voice: [] }
+      : { me: DEMO_ID, rooms: ROOMS }],
+  // Переписка группы — до общего правила комнат, иначе она отдавала саму комнату.
+  [/^\/friends\/rooms\/[^/]+\/chat$/, (p, method) => {
+    if (method !== 'GET') return ok()
+    const id = decodeURIComponent(bare(p).split('/')[3] || '')
+    return { messages: CHATS[id] || [], hasMore: false, peerReadAt: ago(5 * 60_000) }
+  }],
+  [/^\/friends\/rooms\//, (p) => ROOMS.find((r) => bare(p).includes(r.id)) || ok()],
+  [/^\/friends\/stats$/, () => ({
+    totalSeconds: 104_400,
+    sessions: 87,
+    lastBuild: 'Ванилла 1.21.4',
+    lastServer: 'srv-demo.millida.net',
+    lastServerName: 'Наш выживач',
+    lastPlayedAt: ago(30 * 60_000),
+    builds: [
+      { name: 'Ванилла 1.21.4', seconds: 61_200, last: ago(30 * 60_000) },
+      { name: 'Fabric 1.21', seconds: 28_800, last: ago(3 * DAY) },
+      { name: 'Immortal 3.0.1', seconds: 14_400, last: ago(11 * DAY) },
+    ],
+    servers: [
+      { addr: 'srv-demo.millida.net', name: 'Наш выживач', seconds: 54_000, last: ago(30 * 60_000) },
+      { addr: 'mc.hypixel.ru', name: 'Выживание Кирпича', seconds: 21_600, last: ago(2 * DAY) },
+    ],
+  })],
+  [/^\/friends\/stats\/hide$/, ok],
+  [/^\/friends\/presence\/heartbeat$/, ok],
+  [/^\/friends\/search$/, (p) => {
+    const q = (new URLSearchParams(p.split('?')[1] || '').get('q') || '').toLowerCase()
+    if (!q) return []
+    return FRIENDS.filter((f) => f.nickname.toLowerCase().includes(q)).map((f) => ({
+      userId: f.userId,
+      nickname: f.nickname,
+      isFriend: true,
+    }))
+  }],
+  [/^\/friends\/profile\//, (p) => {
+    const uid = bare(p).replace('/friends/profile/', '')
+    const f = FRIENDS.find((x) => x.userId === uid)
+    return {
+      nick: (f && f.nickname) || 'Игрок',
+      text: f && f.online ? 'В сети' : 'Был недавно',
+      online: !!(f && f.online),
+      playing: !!(f && f.playing),
+      serverIp: (f && f.serverIp) || null,
+      serverName: (f && f.serverName) || null,
+      build: (f && f.build) || null,
+      stats: { totalSeconds: 43_200, sessions: 31, builds: [], servers: [] },
+    }
+  }],
+  [/^\/friends\/poll$/, () => ({ now: Date.now(), waited: false, nextPollMs: 30_000 })],
+  // Сигнализация звонков держится на долгом запросе: её цикл не ждёт таймера, а
+  // сразу спрашивает снова. Мгновенный ответ здесь вешал вкладку намертво,
+  // поэтому демо тоже «держит» соединение.
+  [/^\/friends\/call\/poll$/, () => hold({ cursor: 0, events: [] })],
+  [/^\/friends\/call\//, ok],
+  [/^\/friends\/chat\/message\//, ok],
+  [/^\/friends\/chat\/upload$/, ok],
+  [/^\/friends\/chat\//, (p, method) => {
+    if (method !== 'GET') return ok()
+    const id = decodeURIComponent(bare(p).replace('/friends/chat/', ''))
+    return { messages: CHATS[id] || [], hasMore: false, peerReadAt: ago(5 * 60_000) }
+  }],
+  [/^\/friends\/(accept|decline|cancel|remove|request|block)$/, ok],
+  [/^\/chat\/stickers$/, () => ({ packs: [] })],
+
+  // Хостинг: один сервер, чтобы экран управления открывался
+  // m-demo-noserver=1 — человек без сервера: видно продажу хостинга в «Друзьях»
+  // и путь «Позвать играть» → создание сервера.
+  // «На сервер» из каталога: демо-сервер подходит всему (карта и сборка меняют мир).
+  [/^\/hosting\/servers\/compatible$/, (p) => {
+    const sec = new URLSearchParams(p.split('?')[1] || '').get('section') || ''
+    const world = sec === 'maps' || sec === 'modpacks' || sec === 'server-packs'
+    return {
+      item: { title: '', kind: 'MOD', replacesWorld: world, changesCore: sec !== 'maps' && world },
+      servers: localStorage.getItem('m-demo-noserver') === '1' ? [] : [{
+        id: SERVER.id, name: SERVER.name, address: SERVER.address, core: SERVER.core, coreLabel: 'Paper',
+        version: SERVER.version, status: 'STOPPED', online: false, compatible: true, reason: null, fileVersion: null,
+      }],
+    }
+  }],
+  [/^\/hosting\/networks\/me$/, () => []],
+  // Создание сервера (платный тариф или бесплатный по мелкой ссылке).
+  [/^\/hosting\/servers$/, (_p, method, body) => (method === 'POST' ? demoHostCreate(body) : { id: 'demo-srv' })],
+  [/^\/hosting\/servers\/me$/, () => (demoHostSettle(), [...demoBought, ...(localStorage.getItem('m-demo-noserver') === '1' ? [] : [demoHostPaid() ? { ...SERVER, planName: 'Стандарт', planCode: 'std-4', planPriceKopecks: 39_000 } : SERVER])])],
+  // Смена тарифа: цены сроков берутся из живых гостевых котировок прода, зачёт остатка в демо нулевой.
+  [/^\/hosting\/servers\/[^/]+\/plan\/quotes$/, async () => {
+    const list = await live<any[]>('/hosting/plans/quotes?brand=millida&lang=ru')
+    return {
+      currency: 'RUB',
+      creditKopecks: 0,
+      currentPlanCode: SERVER.planCode,
+      plans: (Array.isArray(list) ? list : []).map((q) => ({
+        code: q.code,
+        terms: (q.terms || []).map((t: any) => ({
+          months: t.months, days: t.days, displayCurrency: 'RUB', priceMinor: t.listKopecks, discountMinor: t.discountKopecks,
+          perMonthMinor: t.perMonthKopecks, creditMinor: 0, payMinor: t.payKopecks, chargeKopecks: t.payKopecks,
+        })),
+      })),
+    }
+  }],
+  [/^\/hosting\/servers\/[^/]+$/, () => SERVER_DETAIL],
+  [/^\/hosting\/servers\/[^/]+\/live(\?.*)?$/, () => ({
+    server: SERVER_DETAIL,
+    stats: serverStats(),
+    players: { online: 3, source: 'plugin', players: [
+      { name: DEMO_NICK, uuid: DEMO_UUID_DASHED },
+      { name: 'Kirpich', uuid: '1a2b3c4d5e6f4a5b8c9d0e1f2a3b4c5d' },
+      { name: 'Grom228', uuid: '2b3c4d5e6f7a4b5c8d9e0f1a2b3c4d5e' },
+    ] },
+  })],
+  [/^\/hosting\/servers\/[^/]+\/addons$/, () => ({ kind: 'plugins', pack: null, items: [
+    { dir: 'plugins', file: 'EssentialsX.jar', name: 'EssentialsX', version: '2.21.0', source: 'catalog', installId: 'demo-i1' },
+    { dir: 'plugins', file: 'WorldEdit.jar', name: 'WorldEdit', version: '7.3.8', source: 'catalog', installId: 'demo-i2' },
+  ] })],
+  [/^\/hosting\/servers\/[^/]+\/stats$/, serverStats],
+  [/^\/hosting\/servers\/[^/]+\/online$/, () => ({
+    players: [
+      { name: DEMO_NICK, uuid: DEMO_UUID_DASHED },
+      { name: 'Kirpich', uuid: '1a2b3c4d5e6f4a5b8c9d0e1f2a3b4c5d' },
+      { name: 'Grom228', uuid: '2b3c4d5e6f7a4b5c8d9e0f1a2b3c4d5e' },
+    ],
+  })],
+  [/^\/hosting\/servers\/[^/]+\/backups$/, () => [
+    { id: 'bk-1', name: 'Перед обновлением', sizeMb: 412, createdAt: iso(ago(DAY)), status: 'READY' },
+    { id: 'bk-2', name: 'Ночная копия', sizeMb: 398, createdAt: iso(ago(3 * DAY)), status: 'READY' },
+  ]],
+  [/^\/hosting\/servers\/[^/]+\/events$/, () => [
+    { id: 'e-1', kind: 'start', message: 'Сервер запущен', actorLabel: DEMO_NICK, createdAt: iso(ago(3 * 3_600_000)) },
+    { id: 'e-2', kind: 'backup_ok', message: 'Копия создана', actorLabel: null, createdAt: iso(ago(DAY)) },
+    { id: 'e-3', kind: 'settings', message: 'Изменены настройки мира', actorLabel: DEMO_NICK, createdAt: iso(ago(2 * DAY)) },
+  ]],
+  [/^\/hosting\/servers\/[^/]+\/installs\/updates$/, () => []],
+  [/^\/hosting\/servers\/[^/]+\/installs$/, () => [
+    { id: 'i-1', kind: 'PLUGIN', source: 'modrinth', projectId: 'essentialsx', versionId: 'v1', name: 'EssentialsX', versionName: '2.20.1', iconUrl: null, status: 'INSTALLED', error: null, createdAt: iso(ago(20 * DAY)) },
+    { id: 'i-2', kind: 'PLUGIN', source: 'modrinth', projectId: 'coreprotect', versionId: 'v1', name: 'CoreProtect', versionName: '22.4', iconUrl: null, status: 'INSTALLED', error: null, createdAt: iso(ago(18 * DAY)) },
+  ]],
+  [/^\/hosting\/servers\/[^/]+\/worlds$/, () => [
+    { name: 'world', sizeMb: 1_240, dimension: false, active: true },
+    { name: 'world_nether', sizeMb: 310, dimension: true, active: false },
+  ]],
+  [/^\/hosting\/servers\/[^/]+\/files$/, () => [
+    { name: 'plugins', size: 0, dir: true, modTime: iso(ago(DAY)) },
+    { name: 'world', size: 0, dir: true, modTime: iso(ago(3_600_000)) },
+    { name: 'server.properties', size: 1_420, dir: false, modTime: iso(ago(2 * DAY)) },
+    { name: 'ops.json', size: 210, dir: false, modTime: iso(ago(6 * DAY)) },
+  ]],
+  [/^\/hosting\/servers\/[^/]+\/files\/content$/, () => ({ path: 'server.properties', content: 'motd=Наш выживач\nmax-players=10\npvp=true\n' })],
+  [/^\/hosting\/servers\/[^/]+\/schedules$/, () => [
+    { id: 's-1', kind: 'restart', enabled: true, minute: 240, days: 127, lastRunAt: iso(ago(20 * 3_600_000)) },
+  ]],
+  [/^\/hosting\/servers\/[^/]+\/ports$/, () => ({ ports: [], limit: 2, address: 'srv-demo.millida.net' })],
+  [/^\/hosting\/servers\/[^/]+\/database$/, () => null],
+  [/^\/hosting\/servers\/[^/]+\/sftp$/, () => ({ active: false, host: null, port: 2022, login: 'demo', expiresAt: null })],
+  [/^\/hosting\/servers\/[^/]+\/shares$/, () => []],
+  [/^\/hosting\/servers\/[^/]+\/api-keys$/, () => []],
+  [/^\/hosting\/servers\/[^/]+\/notifications$/, () => ({ events: {} })],
+  [/^\/hosting\/servers\/[^/]+\/features$/, () => ({
+    compatible: true,
+    core: 'paper',
+    map: { enabled: false, url: null, port: null },
+  })],
+  [/^\/hosting\/servers\/[^/]+\/usage$/, () => ({
+    days: 7,
+    points: Array.from({ length: 7 }, (_, i) => ({ date: iso(ago((6 - i) * DAY)).slice(0, 10), runningMinutes: 1_380 - i * 20, peakPlayers: 3 + (i % 3), crashes: 0 })),
+    summary: { runningHours: 160, ramGbHours: 320, peakPlayers: 5, crashes: 0, uptimePercent: 99.1 },
+  })],
+  [/^\/hosting\/servers\/[^/]+\/crash$/, () => ({ reason: null, hint: null, lines: [
+    '[14:02:11] [Server thread/INFO]: Done (6.412s)! For help, type "help"',
+    '[14:03:40] [Server thread/INFO]: Kirpich joined the game',
+    '[14:03:52] [Server thread/INFO]: <Kirpich> дай алмазов',
+    '[14:04:10] [Server thread/INFO]: Grom228 joined the game',
+  ] })],
+  [/^\/hosting\/servers\//, ok],
+
+  // VDS владельца: одна машина (m-demo-novds=1 — без машин), каталог берётся живым у прода.
+  [/^\/vds\/me\/machines$/, (_p, method) => {
+    if (method !== 'GET') return { machine: { id: VDS_ID, ipv4: '203.0.113.7' }, password: 'demo-password' }
+    return localStorage.getItem('m-demo-novds') === '1' ? [] : [VDS_MACHINE]
+  }],
+  [/^\/vds\/me\/catalog$/, async () => {
+    const plans = await live<any>('/vds/plans')
+    return { ...plans, images: [
+      { code: 'ubuntu-24', label: 'Ubuntu 24.04', family: 'ubuntu' },
+      { code: 'debian-12', label: 'Debian 12', family: 'debian' },
+      { code: 'win-2022', label: 'Windows Server 2022', family: 'windows' },
+    ] }
+  }],
+  [/^\/vds\/me\/machines\/[^/]+$/, () => ({
+    machine: { ...VDS_MACHINE, ipv6: null, autoRenew: true, periodMonths: 1, nodeId: 'n1', ipv4Kopecks: 19_900, plan: { ...VDS_MACHINE.plan, code: 'vds-2', rateMbps: 500, monthlyKopecks: 59_900 } },
+    live: { status: 'running', cpu: 0.07, mem: 1_100_000_000, maxmem: 4_294_967_296, uptime: 86_400 * 3, diskUsed: 9_000_000_000, diskTotal: 53_687_091_200, memUsed: 1_100_000_000, memTotal: 4_294_967_296 },
+    bootMode: 'disk', sshKeys: '', tasks: [],
+  })],
+  [/^\/vds\/me\/machines\/[^/]+\/metrics/, () => ({ memoryReported: true, points: Array.from({ length: 24 }, (_, i) => ({ time: Math.round(Date.now() / 1000) - (23 - i) * 150, cpu: 0.05 + (i % 5) * 0.02, mem: 1_000_000_000 + i * 8_000_000, maxmem: 4_294_967_296, disk: 9_000_000_000, maxdisk: 53_687_091_200, netin: 2_000 * i, netout: 1_000 * i })) })],
+  [/^\/vds\/me\/machines\/[^/]+\/events/, () => [
+    { id: 'v-e1', kind: 'start', message: 'Машина запущена', createdAt: iso(ago(3 * 3_600_000)) },
+    { id: 'v-e2', kind: 'created', message: 'Машина выдана', createdAt: iso(ago(3 * DAY)) },
+  ]],
+  [/^\/vds\/me\/machines\/[^/]+\/forwards/, () => ({ forwards: [], egressIp: '203.0.113.9' })],
+  [/^\/vds\/me\/machines\/[^/]+\/recipes/, () => ({ runs: [] })],
+  [/^\/vds\/me\/recipes$/, () => ({ recipes: [] })],
+  [/^\/vds\/me\/machines\/[^/]+\/ptr/, () => ({ supported: false })],
+  [/^\/vds\/me\//, ok],
+
+  // Телеметрия ошибок в демо никуда не уходит
+  [/^\/errors$/, ok],
+]
+
+/**
+ * Демо-ответ для пути или `undefined`, если его нет: тогда запрос идёт на прод
+ * живым — публичные данные в демо остаются настоящими.
+ */
+/** Счётчик «Ищут» для витрины: открытые комнаты демо и люди в них. */
+function demoSeeking(): { rooms: number; people: number } {
+  const rooms = demoRooms()
+  return { rooms: rooms.length, people: rooms.reduce((n, r) => n + (r.size || 0), 0) }
+}
+
+export function demoAnswer(pathname: string, opts?: RequestInit): Promise<unknown> | undefined {
+  if (
+    !DEMO_USER &&
+    !(ECONOMY_SHOWCASE && ECONOMY_PATHS.test(bare(pathname))) &&
+    !(PARTY_SHOWCASE && PARTY_PATHS.test(bare(pathname))) &&
+    !(PAY_PREVIEW() && PAY_PATHS.test(bare(pathname)))
+  )
+    return undefined
+  const path = bare(pathname)
+  const method = ((opts && opts.method) || 'GET').toUpperCase()
+  let body: any
+  if (opts && typeof opts.body === 'string') {
+    try {
+      body = JSON.parse(opts.body)
+    } catch {}
+  }
+  // `&ny-shop=1` — блоки новогоднего события в магазине (demoNewYear.ts, nyShopPatch).
+  const ny = new URLSearchParams(location.search).get('ny-shop') === '1'
+  for (const [re, handler] of ROUTES) {
+    if (!re.test(path)) continue
+    const answer = handler(pathname, method, body)
+    if (answer === undefined) return undefined
+    if (ny) return Promise.resolve(answer).then((a) => import('../components/daily/demoNewYear').then((m) => m.nyShopPatch(path, a, live)))
+    return Promise.resolve(answer)
+  }
+  return undefined
+}
+
+/**
+ * World backups in `?preview`: the core commands do not exist in a browser.
+ * `&cloud=free` shows the account without PLUS, `&cloud=out` a signed-out launcher;
+ * without it the account has PLUS and three copies.
+ */
+const previewCloud = (): string => {
+  try {
+    if (typeof location === 'undefined' || '__TAURI_INTERNALS__' in window) return ''
+    const q = new URLSearchParams(location.search)
+    return q.has('preview') ? q.get('cloud') || 'plus' : ''
+  } catch {
+    return ''
+  }
+}
+
+/** Demo world backups are on. Always false in a release: `import.meta.env.DEV` is a constant there. */
+export const DEMO_WORLD_BACKUPS: boolean = !!import.meta.env.DEV && previewCloud() !== ''
+
+const GB = 1024 * 1024 * 1024
+
+export function demoWorldAutoBackup(): WorldAutoBackup {
+  return { mode: 'exit', keep: 5, cloud: previewCloud() === 'plus' }
+}
+
+export function demoCloudBackups(): CloudBackupsStatus {
+  const mode = previewCloud()
+  const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
+  const limits = { quotaBytes: 10 * GB, maxPerWorld: 3, maxFileBytes: 2 * GB }
+  if (mode === 'out') return { signedIn: false, plus: false, usedBytes: 0, items: [], ...limits }
+  if (mode === 'free') return { signedIn: true, plus: false, usedBytes: 0, items: [], ...limits }
+  const sha256 = 'a'.repeat(64)
+  return {
+    signedIn: true,
+    plus: true,
+    usedBytes: Math.round(3.4 * GB),
+    ...limits,
+    items: [
+      { id: 'demo-1', build: 'Выживание', world: 'Мой мир', bytes: Math.round(1.2 * GB), sha256, createdAt: day(0) },
+      { id: 'demo-2', build: 'Выживание', world: 'Мой мир', bytes: Math.round(1.1 * GB), sha256, createdAt: day(3) },
+      { id: 'demo-3', build: 'Скайблок', world: 'Остров', bytes: Math.round(1.1 * GB), sha256, createdAt: day(9) },
+    ],
+  }
+}
+
+/** Auto memory in the browser preview, with the heavy-mods and integrated-GPU lines. */
+export function demoTuning(): Tuning {
+  return {
+    ramMb: 5120,
+    flags: ['-XX:+UseG1GC', '-XX:MaxGCPauseMillis=50', '-XX:ReservedCodeCacheSize=400M'],
+    reasons: [
+      '64 модов в сборке — под них нужно 4 ГБ',
+      'Учтены тяжёлые моды: Distant Horizons, Create (+2,8 ГБ)',
+      'В системе 16 ГБ ОЗУ',
+      'Столько ОЗУ в системе нет — оставили 4 ГБ системе и другим программам',
+      'Встроенная видеокарта: оставили системе +1 ГБ',
+      'Профиль сборщика мусора G1 подобран под короткие паузы — без него на больших сборках заметны рывки',
+    ],
+    totalRamMb: 16384,
+    mods: 64,
+    shaders: false,
+    manualRamMb: 0,
+  }
+}
+
+const DEMO_TAIL = [
+  '[12:00:01] [main/ERROR]: Incompatible mods found!',
+  '\t - Remove one of the following duplicate mods:',
+  '\t\t - Sodium (sodium) 0.5.3+mc1.20.1',
+  '\t\t - Sodium (sodium) 0.5.8+mc1.20.1',
+].join('\n')
+
+/**
+ * Crash dialog in the browser preview: `?preview&crash=dup` (a duplicate mod),
+ * `crash=culprit` (a mod named by the stack), `crash=added` (broke after new mods).
+ */
+export function demoCrashInfo(kind: string): CrashInfo | null {
+  const common = { profile: 'Выживание с друзьями', tail: DEMO_TAIL, logFile: 'logs/crash-snapshot-demo.log' }
+  const fallback = [
+    { kind: 'repair', label: 'Починить сборку', hint: 'Проверит и перекачает файлы игры' },
+    { kind: 'share-log', label: 'Поделиться логом', hint: 'Ссылку можно отправить в поддержку' },
+  ]
+  if (kind === 'dup')
+    return {
+      ...common,
+      kind: 'conflict',
+      reason: 'Один и тот же мод лежит в сборке дважды — загрузчик отказался запускать игру.',
+      culprits: ['sodium-fabric-0.5.3+mc1.20.1.jar'],
+      actions: [
+        { kind: 'disable-mod', label: 'Отключить дубль «sodium-fabric-0.5.3+mc1.20.1.jar»', arg: 'sodium-fabric-0.5.3+mc1.20.1.jar', hint: 'Второй файл «sodium» — останется sodium-fabric-0.5.8+mc1.20.1.jar' },
+        { kind: 'fix-plan', label: 'Починить сборку', arg: JSON.stringify([['disable-mod', 'sodium-fabric-0.5.3+mc1.20.1.jar']]), steps: ['Отключить дубль «sodium-fabric-0.5.3+mc1.20.1.jar»'] },
+        ...fallback,
+      ],
+    }
+  if (kind === 'culprit')
+    return {
+      ...common,
+      kind: 'unknown',
+      reason: 'Игра вылетела. Загляни в лог — там причина.',
+      culprits: ['alexsmobs-1.22.9.jar'],
+      actions: [
+        { kind: 'set-mod-version', label: "Обновить «Alex's Mobs»", arg: 'alexsmobs-1.22.9.jar|*', hint: 'Поставим его последнюю версию под эту сборку' },
+        { kind: 'disable-mod', label: "Отключить «Alex's Mobs»", arg: 'alexsmobs-1.22.9.jar', hint: 'Вылет случился в коде этого мода' },
+        { kind: 'fix-plan', label: 'Починить сборку', arg: JSON.stringify([['set-mod-version', 'alexsmobs-1.22.9.jar|*']]), steps: ["Обновить «Alex's Mobs»"] },
+        ...fallback,
+      ],
+    }
+  if (kind === 'added') {
+    const added = ['create-1.20.1-0.5.1.f.jar', 'createaddition-1.20.1-1.2.4.jar', 'jei-1.20.1-forge-15.3.0.4.jar']
+    return {
+      ...common,
+      kind: 'unknown',
+      reason: 'Игра вылетела. Загляни в лог — там причина.',
+      culprits: [],
+      actions: [{ kind: 'disable-added', label: 'Выключить новые моды (3)', arg: JSON.stringify(added), hint: 'Без них сборка запускалась', steps: added }, ...fallback],
+    }
+  }
+  return null
+}

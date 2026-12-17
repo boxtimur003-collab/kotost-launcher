@@ -1,0 +1,335 @@
+.inv-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 18px;
+}
+.inv-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--m-fg);
+}
+.inv-title svg {
+  width: 18px;
+  height: 18px;
+}
+.inv-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.inv-code-row,
+.inv-apply-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.inv-code {
+  display: inline-flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 14px;
+  font-family: var(--m-mono);
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--m-fg);
+  background: var(--m-inset);
+  user-select: all;
+}
+.inv-apply-input {
+  flex: 1 1 200px;
+  max-width: 280px;
+}
+.inv-apply-input input {
+  font-family: var(--m-mono);
+  letter-spacing: 0.08em;
+}
+.inv-rule,
+.inv-by {
+  margin: 0;
+}
+.inv-by {
+  margin-bottom: 10px;
+}
+.fr-status.inv-st-qualified {
+  color: var(--m-accent);
+}
+
+:root:root .inv-code {
+  border-radius: 0;
+  --px-n: 5px;
+  clip-path: var(--px-5);
+}
+
+.inv-gifts,
+.onb-ref-gifts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.inv-gift,
+.onb-ref-gift {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 84px;
+  padding: 10px 6px;
+  text-align: center;
+  color: var(--m-fg-subtle);
+  background: var(--m-inset);
+}
+.inv-gift svg,
+.onb-ref-gift svg {
+  width: 26px;
+  height: 26px;
+}
+.inv-gift b,
+.onb-ref-gift b {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--m-fg);
+}
+.inv-gift small {
+  min-height: 14px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.inv-gift.on {
+  color: var(--m-accent);
+  background: var(--m-accent-soft);
+}
+.inv-gift.on small {
+  color: var(--m-accent);
+  font-weight: 800;
+}
+.onb-ref-gift {
+  color: var(--m-accent);
+}
+.onb-ref-row {
+  display: flex;
+  margin-top: 12px;
+}
+.onb-ref-input {
+  flex: 1;
+}
+.onb-ref-found,
+.onb-ref-miss {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--m-inset);
+}
+.onb-ref-found b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.onb-ref-miss {
+  color: var(--m-fg-subtle);
+  font-size: 13px;
+}
+.onb-ref-miss svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Иконка приложения: плитки выбора в настройках. Закрытые — целиком и
+   крупно, замок маленький в углу, под именем — как открыть. */
+.ico-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 8px;
+  padding: 14px;
+}
+.ico-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 8px 12px;
+  color: var(--m-fg);
+  background: var(--m-inset);
+  cursor: pointer;
+}
+.ico-pic {
+  position: relative;
+  display: block;
+  width: 96px;
+  height: 96px;
+  margin-bottom: 4px;
+}
+.ico-pic img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transition: transform 0.16s ease-out;
+}
+.ico-tile:hover .ico-pic img {
+  transform: scale(1.06);
+}
+.ico-lock {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: #fff;
+  background: rgba(8, 10, 12, 0.82);
+  --px-n: 5px;
+  clip-path: var(--px-5);
+}
+.ico-lock svg {
+  width: 15px;
+  height: 15px;
+}
+.ico-tile b {
+  font-size: 14px;
+  font-weight: 900;
+}
+.ico-tile small {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 16px;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+  color: var(--m-fg-muted);
+}
+.ico-tile small svg {
+  width: 12px;
+  height: 12px;
+}
+.ico-tile.on {
+  background: var(--m-accent-soft);
+}
+.ico-tile.on small {
+  color: var(--m-accent);
+}
+:root:root :is(.inv-gift, .onb-ref-gift, .ico-tile, .onb-ref-found, .onb-ref-miss) {
+  border-radius: 0;
+  --px-n: 5px;
+  clip-path: var(--px-5);
+}
+
+/* ---------- Лестница друзей лентой пропуска (InviteTrack.tsx) ----------
+   Колонки, узлы, карточки и стрелки — из pass.css (.bp-*): награды видно
+   картинкой, число друзей стоит на линии, линия залита по засчитанным. */
+.ivp { --ivp-w: 176px; --ivp-h: 200px; --bp-gold: var(--m-rarity-legendary); }
+.ivp-earned {
+  display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding: 4px 10px 6px;
+  background: #ffc933; color: #3a2400; font-size: 13px; font-weight: 900; font-variant-numeric: tabular-nums;
+  clip-path: var(--px-4); box-shadow: inset 0 -3px 0 #c98a00, inset 0 2px 0 #ffe79a;
+}
+.ivp-bar.bp-bar { flex: none; height: 12px; background: var(--m-inset); }
+.ivp-bar.bp-bar > i.wait { background: color-mix(in srgb, var(--m-accent) 38%, transparent); }
+.ivp .bp-scroll { padding: 6px 0 2px; scroll-padding-inline: 48px; }
+.ivp .bp-track { min-width: 100%; padding: 0 2px; }
+.ivp .bp-col { flex: 1 0 var(--ivp-w); grid-template-rows: var(--ivp-h) 40px; width: auto; }
+
+.ivp .bp-card { gap: 8px; padding: 14px 8px 12px; }
+.ivp .bp-card.free { background-color: var(--m-inset); }
+.ivp .bp-card.claimed { background-color: var(--m-inset); }
+.ivp .bp-card.claimed .bp-art { opacity: 0.5; filter: grayscale(0.6); }
+.ivp .bp-card.wait { --px-ol: var(--m-accent); --px-ol-w: 2px; }
+.ivp .bp-card.next { --px-ol: var(--m-accent); --px-ol-w: 3px; background-color: color-mix(in srgb, var(--m-accent) 16%, var(--m-inset)); }
+.ivp .bp-card.plus.next { background-color: #6a5a14; }
+.ivp .bp-slot.next { filter: drop-shadow(0 0 10px color-mix(in srgb, var(--m-accent) 55%, transparent)); }
+.ivp .bp-art { gap: 6px; }
+.ivp-art { display: grid; place-items: center; }
+.ivp-icon { display: block; filter: drop-shadow(0 3px 0 rgba(0, 0, 0, 0.35)); }
+.ivp-plus, .ivp-perk { display: grid; place-items: center; align-content: center; width: var(--ra-size); height: var(--ra-size); clip-path: var(--px-5); }
+.ivp-plus { gap: 2px; background: #ffc933; color: #3a2400; box-shadow: inset 0 -4px 0 #c98a00, inset 0 3px 0 #ffe79a; }
+.ivp-plus > b { font-size: calc(var(--ra-size) * 0.4); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+.ivp-perk { background: rgba(0, 0, 0, 0.45); color: var(--m-rarity-rare); box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.35); }
+.ivp-perk.title { color: #ffc933; }
+.ivp-perk.frame { color: var(--m-accent); }
+.ivp-lines { position: relative; z-index: 1; display: grid; gap: 2px; width: 100%; }
+.ivp-lines > b {
+  overflow: hidden; font-size: 12px; font-weight: 800; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis;
+  color: var(--m-fg); text-shadow: 0 2px 0 rgba(0, 0, 0, 0.38);
+}
+.ivp .bp-card.plus .ivp-lines > b { color: #fff; }
+.ivp .bp-card.claimed .ivp-lines { opacity: 0.6; }
+.ivp-left {
+  position: absolute; z-index: 2; top: 8px; left: 8px; padding: 3px 8px 4px;
+  background: var(--m-accent); color: var(--px-on-accent); font-size: 12px; font-weight: 900; clip-path: var(--px-4);
+}
+.bp-mark.ivp-wait { background: rgba(0, 0, 0, 0.55); color: var(--m-fg); }
+
+/* Линия: своя заливка по доле засчитанных друзей, узел — число друзей. */
+.ivp .bp-node::before, .ivp .bp-node::after { display: none; }
+.ivp-line { position: absolute; left: -4px; right: -4px; top: 50%; height: 8px; margin-top: -4px; background: var(--m-inset); }
+.ivp .bp-col:first-child .ivp-line { left: 0; }
+.ivp .bp-col:last-child .ivp-line { right: 0; }
+.ivp-line > i { display: block; height: 100%; background: var(--m-accent); }
+.ivp .bp-day { display: inline-flex; align-items: center; gap: 5px; background-color: var(--m-surface-2); }
+.ivp .bp-day > .px-icon { opacity: 0.7; }
+.ivp .bp-node.done .bp-day { background-color: #24452a; }
+.ivp .bp-col.ms .bp-day { background-color: #ffc933; color: #3a2400; }
+.ivp .bp-col.today .bp-day { min-width: 44px; height: 36px; font-size: 18px; background-color: var(--m-accent); color: var(--px-on-accent); }
+
+/* «Пригласить»: что получает каждый, как далеко ступень, куда отправить ссылку. Плоские плашки без обводок. */
+.inv-hero { gap: 14px; }
+.inv-bonuses {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 8px;
+}
+.inv-bonus {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  min-width: 0;
+  background: var(--m-inset);
+}
+.inv-bonus.me { background: var(--m-accent-soft); }
+.inv-bonus-cap {
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--m-fg-subtle);
+}
+.inv-bonus-big { display: flex; align-items: center; gap: 8px; }
+.inv-bonus-big b { font-size: 34px; line-height: 1; font-weight: 900; color: var(--m-accent); font-variant-numeric: tabular-nums; }
+.inv-bonus small { font-size: 12.5px; font-weight: 650; color: var(--m-fg-subtle); }
+.inv-bonus-gifts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.inv-bonus-gift {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 4px;
+  text-align: center;
+  color: var(--m-accent);
+  background: var(--m-surface);
+}
+.inv-bonus-gift svg { width: 26px; height: 26px; }
+.inv-bonus-gift b { font-size: 12.5px; font-weight: 800; color: var(--m-fg); }
+.inv-goal { display: flex; flex-direction: column; gap: 8px; }
+.inv-goal-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.inv-goal-n { font-size: 22px; font-weight: 900; color: var(--m-fg); font-variant-numeric: tabular-nums; }
+.inv-goal-n i { font-style: normal; color: var(--m-fg-subtle); }
+.inv-goal-reward { font-size: 13.5px; font-weight: 800; color: var(--m-accent); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-goal-bar { display: block; height: 10px; background: var(--m-inset); }
+.inv-goal-bar i { display: block; height: 100%; background: var(--m-accent); }
+@media (max-width: 760px) { .inv-bonuses { grid-template-columns: 1fr; } }

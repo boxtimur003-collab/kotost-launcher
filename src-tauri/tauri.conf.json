@@ -1,0 +1,231 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kotost Launcher",
+  "version": "2.21.0",
+  "identifier": "net.kotost.launcher",
+  "build": {
+    "beforeDevCommand": "bun run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "bun run build:web",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "title": "Kotost Launcher",
+        "width": 1200,
+        "height": 760,
+        "minWidth": 980,
+        "minHeight": 640,
+        "decorations": false,
+        "transparent": false,
+        "backgroundColor": "#16171800",
+        "center": true,
+        "acceptFirstMouse": true
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": [
+          "'self'"
+        ],
+        "script-src": [
+          "'self'",
+          "blob:"
+        ],
+        "style-src": [
+          "'self'",
+          "'unsafe-inline'"
+        ],
+        "font-src": [
+          "'self'",
+          "data:"
+        ],
+        "img-src": [
+          "'self'",
+          "data:",
+          "blob:",
+          "https:",
+          "asset:",
+          "http://asset.localhost"
+        ],
+        "media-src": [
+          "'self'",
+          "data:",
+          "blob:",
+          "asset:",
+          "http://asset.localhost",
+          "https:"
+        ],
+        "connect-src": [
+          "'self'",
+          "data:",
+          "blob:",
+          "ipc:",
+          "http://ipc.localhost",
+          "asset:",
+          "http://asset.localhost",
+          "https://api.millida.net",
+          "wss://api.millida.net",
+          "https://identitytoolkit.googleapis.com",
+          "https://oauth2.googleapis.com",
+          "https://api.modrinth.com",
+          "https://cdn.modrinth.com",
+          "https://millida.net"
+        ],
+        "worker-src": [
+          "'self'",
+          "blob:"
+        ],
+        "object-src": [
+          "'none'"
+        ],
+        "base-uri": [
+          "'self'"
+        ],
+        "form-action": [
+          "'none'"
+        ],
+        "frame-src": [
+          "https://www.youtube-nocookie.com",
+          "https://w.soundcloud.com"
+        ],
+        "frame-ancestors": [
+          "'none'"
+        ]
+      },
+      "devCsp": {
+        "default-src": [
+          "'self'"
+        ],
+        "script-src": [
+          "'self'",
+          "'unsafe-inline'",
+          "'unsafe-eval'",
+          "http://localhost:5173",
+          "http://127.0.0.1:5173",
+          "blob:"
+        ],
+        "style-src": [
+          "'self'",
+          "'unsafe-inline'",
+          "http://localhost:5173",
+          "http://127.0.0.1:5173"
+        ],
+        "font-src": [
+          "'self'",
+          "data:",
+          "http://localhost:5173",
+          "http://127.0.0.1:5173"
+        ],
+        "img-src": [
+          "'self'",
+          "data:",
+          "blob:",
+          "https:",
+          "asset:",
+          "http://asset.localhost",
+          "http://127.0.0.1:5173"
+        ],
+        "media-src": [
+          "'self'",
+          "data:",
+          "blob:",
+          "asset:",
+          "http://asset.localhost",
+          "http://127.0.0.1:5173",
+          "https:"
+        ],
+        "connect-src": [
+          "'self'",
+          "data:",
+          "blob:",
+          "ipc:",
+          "http://ipc.localhost",
+          "asset:",
+          "http://asset.localhost",
+          "ws://127.0.0.1:5173",
+          "ws://localhost:5173",
+          "http://127.0.0.1:5173",
+          "http://localhost:5173",
+          "https://api.millida.net",
+          "wss://api.millida.net",
+          "https://identitytoolkit.googleapis.com",
+          "https://oauth2.googleapis.com",
+          "https://api.modrinth.com",
+          "https://cdn.modrinth.com",
+          "https://millida.net"
+        ],
+        "worker-src": [
+          "'self'",
+          "blob:"
+        ],
+        "object-src": [
+          "'none'"
+        ],
+        "base-uri": [
+          "'self'"
+        ],
+        "frame-src": [
+          "https://www.youtube-nocookie.com",
+          "https://w.soundcloud.com"
+        ]
+      },
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "Kotost",
+    "homepage": "https://millida.net/launcher",
+    "copyright": "© 2026 Kotost (Roman Babaskin)",
+    "category": "Game",
+    "shortDescription": "Лаунчер Minecraft",
+    "longDescription": "Лаунчер Minecraft от Kotost: версии от Mojang, загрузчики Fabric, Quilt, Forge и NeoForge, моды и модпаки с Modrinth и CurseForge.",
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "windows": {
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
+      "allowDowngrades": true,
+      "webviewInstallMode": {
+        "type": "skip"
+      },
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh",
+        "languages": [
+          "Russian",
+          "English"
+        ]
+      }
+    },
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "millida"
+        ]
+      }
+    },
+    "updater": {
+      "endpoints": ["https://updates.kotost.invalid/latest.json"],
+      "pubkey": "",
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

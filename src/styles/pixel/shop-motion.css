@@ -1,0 +1,77 @@
+/* ============================================================
+   Движение магазина (06.10.2026, «анимации кривые»): одна кривая на всё —
+   выход cubic-bezier(0.22, 1, 0.36, 1), длительности 0,2–0,45 с для
+   появлений, только transform/opacity, за экраном всё стоит.
+   ============================================================ */
+
+/* Блок за экраном — бесконечные анимации на паузе (useOffscreenPause). */
+[data-off] *, [data-off] *::before, [data-off] *::after { animation-play-state: paused !important; }
+
+/* Скидки дня: карточки въезжают по очереди одной кривой. */
+/* Одно появление: общий fly-in (12-pixel.css); лесенка ≤ 40 мс на карточку и только для первых шести. td-rise убран: две анимации на одной карточке накладывались. */
+:root:root .screen.on .td-card { animation-delay: calc(min(var(--i, 0), 6) * 40ms); }
+/* Вещь парит без наклона: поворот пиксельной картинки рвал пиксели («кривые»). */
+:root .td-rail.is-live .td-card .sv-shot > img, 
+:root .td-rail.is-live .td-card .sv-shot .sh-art { animation: td-hover 3.6s ease-in-out infinite; animation-delay: calc(var(--i, 0) * -0.7s); }
+@keyframes td-hover { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+/* Снимок на игроке приходит позже плоской картинки — проявляется, а не щёлкает. */
+:root .td-shot > img { animation: td-shot-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
+:root .td-rail.is-live .td-card .td-shot > img {
+  animation: td-shot-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both, td-hover 3.6s ease-in-out infinite;
+  animation-delay: 0s, calc(var(--i, 0) * -0.7s);
+}
+@keyframes td-shot-in { from { opacity: 0; } to { opacity: 1; } }
+/* Блик: узкая полоса, одна скорость, без «вспыхивания» на краях. */
+:root .td-rail.is-live .td-card .sv-card-pick::after { animation: td-glint 6s cubic-bezier(0.45, 0, 0.25, 1) infinite; animation-delay: calc(var(--i, 0) * 0.5s); }
+@keyframes td-glint {
+  0%, 70% { transform: translateX(-160%) skewX(-18deg); opacity: 0; }
+  71% { opacity: 1; }
+  92% { transform: translateX(520%) skewX(-18deg); opacity: 1; }
+  93%, 100% { transform: translateX(520%) skewX(-18deg); opacity: 0; }
+}
+
+/* Бонус «Забрать»: мягкий пульс масштабом вместо мигания яркостью (filter перерисовывал кнопку каждый кадр). */
+:root .bn-claim { animation: bn-pulse 1.6s ease-in-out infinite; }
+@keyframes bn-pulse { 0%, 100% { transform: none; } 50% { transform: scale(1.04); } }
+
+/* Бандл PLUS: блик реже и одной кривой. */
+:root .pb::after { animation: pb-glint 5s cubic-bezier(0.45, 0, 0.25, 1) infinite; }
+@keyframes pb-glint { 0%, 64% { transform: translateX(-200%) skewX(-18deg); } 92%, 100% { transform: translateX(700%) skewX(-18deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+:root .td-shot > img, :root .td-rail.is-live .td-card .sv-shot > img, :root .td-rail.is-live .td-card .sv-shot .sh-art, 
+:root .td-rail.is-live .td-card .sv-card-pick::after, :root .bn-claim, :root .pb::after { animation: none !important; }
+}
+
+/* Фрагменты начатой вещи на плитке витрины (13.11.2026): полоса have/need над кнопкой цены. */
+.td-card .td-frag { display: block; width: 100%; margin: -2px 0 2px; }
+.td-card .td-frag .rar-fbar { font-size: 10px; gap: 4px; }
+
+/* «За осколки» (17.11.2026): обмен даёт половину фрагментов — карточка говорит это сама и показывает прогресс начатой вещи. */
+.sh-card .td-frag { display: block; width: 100%; margin: -2px 0 2px; }
+.sh-card .td-frag .rar-fbar { font-size: 10px; gap: 4px; }
+.sh-card .sd-half { display: block; margin: -2px 0 2px; font-size: 11px; color: var(--m-fg-muted); }
+/* Итог обмена, когда вещь ещё не собрана: прогресс и «Докупить» в том же окне. */
+.bs .sd-got { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.bs .sd-got > span { font-size: 12px; color: var(--m-fg-muted); max-width: 280px; }
+.bs .sd-got .rar-fbar { width: 220px; }
+
+/* Лента события: пока грузится — место зарезервировано (недельный путь 495 + «Подарить другу» 87 + зазор 44). */
+.sh-event-slot { display: flex; flex-direction: column; gap: 44px; }
+.sh-event-slot[data-hold] { min-height: 626px; }
+@media (max-width: 1100px) { .sh-event-slot { gap: 22px; } }
+
+/* Заглушка высоты под «Следующий сезон», пока правила грузятся (без скачка макета). */
+.ns-hold { height: 277px; margin-top: 12px; background: var(--m-surface-2); --px-n: 10px; clip-path: var(--px-10); }
+/* Узкая витрина (≤ 1100 px): «Следующий сезон» в одну колонку выше, недельный путь ниже. */
+@container shop (max-width: 1100px) {
+  .ns-hold { height: 339px; }
+  .sh-event-slot[data-hold] { min-height: 608px; }
+}
+
+/* Шапки разделов с таймером: заголовок слева, таймер справа; места мало — таймер уходит под заголовок,
+   длинное название обрезается многоточием, цифры не прыгают. */
+.sh-head h2 { flex: 1 1 14rem; }
+.sh-head h2:not(:has(*)) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-head > :is(.sh-tag, .sv-clock, .sh-timer, .sh-note) { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sh-head :is(.sv-clock, .sh-timer) b { font-variant-numeric: tabular-nums; white-space: nowrap; }
